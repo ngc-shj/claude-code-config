@@ -252,6 +252,21 @@ if [ -d "$SCRIPT_DIR/rules" ]; then
   done
 fi
 
+# Install permission profiles
+# Settings files for unattended runs, passed with claude --settings. They only
+# narrow: permission lists merge with settings.json and deny wins.
+if [ -d "$SCRIPT_DIR/profiles" ]; then
+  mkdir -p "$CLAUDE_DIR/profiles"
+  for profile in "$SCRIPT_DIR"/profiles/*.json; do
+    if ! jq empty "$profile" 2>/dev/null; then
+      echo "Error: $profile is not valid JSON; not installed" >&2
+      exit 1
+    fi
+    cp "$profile" "$CLAUDE_DIR/profiles/"
+    echo "  Installed profile: $(basename "$profile")"
+  done
+fi
+
 # Retrospect state directory. User-owned durable state (high-water cursors)
 # lives here; the installer only guarantees the directory exists with safe
 # permissions — it never writes, copies, or removes anything inside it, and

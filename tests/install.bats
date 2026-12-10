@@ -440,3 +440,19 @@ EOF
   [ "$tot" -eq 0 ]
   [ "$ok" -eq 0 ]
 }
+
+@test "install: permission profiles are delivered to ~/.claude/profiles" {
+  mkdir -p "$STAGING/profiles"
+  cp "$REPO_DIR/profiles/night-worker.json" "$STAGING/profiles/"
+  run env HOME="$TEST_HOME" bash "$STAGING/install.sh"
+  [ "$status" -eq 0 ]
+  cmp "$REPO_DIR/profiles/night-worker.json" "$TEST_HOME/.claude/profiles/night-worker.json"
+}
+
+@test "install: a malformed profile stops the install" {
+  mkdir -p "$STAGING/profiles"
+  echo '{"permissions": ' > "$STAGING/profiles/broken.json"
+  run env HOME="$TEST_HOME" bash "$STAGING/install.sh"
+  [ "$status" -ne 0 ]
+  [ ! -f "$TEST_HOME/.claude/profiles/broken.json" ]
+}

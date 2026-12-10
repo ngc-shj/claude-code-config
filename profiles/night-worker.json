@@ -1,0 +1,81 @@
+{
+  "$comment": "Unattended worker for my-agent's night shift: claude -p --settings ~/.claude/profiles/night-worker.json --permission-mode dontAsk --permission-prompts none --strict-mcp-config, started in a git worktree under ~/my-agent-work. It edits and tests there and nothing else: no push, no GitHub, no ssh, no web, no credentials. Lists merge with ~/.claude/settings.json and deny wins, so this file can only narrow what the global settings allow.",
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "Read(~/my-agent-work/**)",
+      "Edit(~/my-agent-work/**)"
+    ],
+    "deny": [
+      "Edit(~/my-agent-work/**/.git/**)",
+      "Edit(**/.git)",
+      "Read(~/.ssh/**)",
+      "Read(~/.config/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.docker/**)",
+      "Read(~/.netrc)",
+      "Read(~/.claude.json)",
+      "Read(~/.claude/**)",
+      "Read(~/my-agent-reports/**)",
+      "Read(~/ghq/**)",
+      "Read(~/Library/Keychains/**)",
+      "Bash(git push*)",
+      "Bash(git remote*)",
+      "Bash(git config*)",
+      "Bash(git fetch*)",
+      "Bash(git pull*)",
+      "Bash(git worktree*)",
+      "Bash(git checkout*)",
+      "Bash(git switch*)",
+      "Bash(git branch*)",
+      "Bash(git tag*)",
+      "Bash(git reset*)",
+      "Bash(git rebase*)",
+      "Bash(git commit --amend*)",
+      "Bash(gh *)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(rsync *)",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(nc *)",
+      "Bash(open *)",
+      "Bash(osascript *)",
+      "Bash(security *)",
+      "Bash(claude *)",
+      "Bash(docker *)",
+      "Bash(npm publish*)",
+      "Bash(npm login*)",
+      "Bash(npm token*)",
+      "WebFetch",
+      "WebSearch",
+      "Agent"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "autoAllowBashIfSandboxed": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "allowedDomains": ["registry.npmjs.org"]
+    },
+    "filesystem": {
+      "allowWrite": ["~/my-agent-work", "~/.npm", "~/.cache"],
+      "denyRead": [
+        "~/.ssh",
+        "~/.config",
+        "~/.aws",
+        "~/.gnupg",
+        "~/.docker",
+        "~/.netrc",
+        "~/.claude.json",
+        "~/.claude",
+        "~/my-agent-reports",
+        "~/ghq",
+        "~/Library/Keychains"
+      ]
+    }
+  }
+}
