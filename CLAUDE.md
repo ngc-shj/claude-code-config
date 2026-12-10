@@ -19,6 +19,7 @@ and CLAUDE.md for that reason.
 | --- | --- |
 | `global/CLAUDE.md`, `global/RTK.md` | `~/.claude/` |
 | `settings.json`, `hooks/`, `skills/`, `rules/` | `~/.claude/` |
+| `profiles/*.json` (settings for unattended `claude --settings` runs) | `~/.claude/profiles/` |
 
 ## Context budget
 
