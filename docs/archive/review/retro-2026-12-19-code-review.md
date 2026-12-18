@@ -59,8 +59,8 @@ N/A — no environment constraints declared.
 - Action: the combined regex is compiled once before the loop and an invalid one exits 1;
   the diff-failure exit is pinned by a no-merge-base test.
 - Modified file: hooks/check-migration-edit.sh, tests/check-migration-edit.bats
-- Red-proof: neutering the regex guard reds test 15; neutering the diff-status check reds 16
-  (and 13 others).
+- Red-proof: neutering the regex guard reds test 15; ignoring the diff's exit status reds 16
+  alone.
 
 ### Convergent: quoted paths and T status (Func F4, Sec F2/F3, Test F4)
 - Action: diff read with `-z` (paths verbatim); `T` treated as `M`; any other status under a
@@ -98,3 +98,68 @@ N/A — no environment constraints declared.
   clean report; likelihood low (callers pass `main` or a branch ref); cost-to-fix is a
   separate hook change with its own tests.
 - Orchestrator sign-off: recorded for a follow-up hardening PR across `check-*.sh`.
+
+---
+
+# Review round 2
+Date: 2026-12-19
+
+## Changes from Previous Round
+Round 1 fixes (commit b24f9d5) verified by all three experts. Every claimed red-proof
+reproduced; each round-1 finding is resolved. Round 2 raised Minors only.
+
+## Findings
+- Func N1 / Sec S6 [Minor, convergent] — the R24 row and template exception dropped
+  "unavoidable" (looser than rule-details/R24.md) and the row omitted that a stored-checksum
+  rewrite on a shared environment is R31. R43 check: the old wording refused every edit; the
+  detail file still refuses an avoidable one, and so now do the row and template.
+- Func N2 [Minor] — the Phase 2 R24 pre-step lacked the never-applied dismissal.
+- Sec S5 [Minor] — `-z` returns filenames verbatim, so a name carrying a newline or an
+  escape sequence could forge report lines (a fake clean line, a fake end marker) and reach
+  the terminal.
+- Sec note — SIGTERM/SIGHUP left the 0600 temp files behind under bash 3.2.
+- Test T2-1 [Minor] — the round-1 log overstated the diff-status red-proof.
+- Test T2-2 [Minor] — test-gen obligation 11 still omitted RT8's "a wait the denied outcome
+  satisfies" and "an earlier lifecycle signal" exclusions.
+- Test note — the `*)` branch is unreachable for a commit-to-commit diff with
+  `--no-renames` (only A/D/M/T); it is kept as a defensive branch, untested.
+
+## Resolution Status
+- N1/S6: row and template now require "the edit is unavoidable"; row names R31.
+- N2: pre-step lists the never-applied dismissal.
+- S5: the displayed path has control bytes replaced by `?`; matching still uses the raw
+  path. Test 17 pins it: one end marker, no forged clean line, no ESC byte. Red-proof:
+  printing the raw path again reds test 17 alone.
+- Signals: `trap 'exit 1' HUP INT TERM` routes them through the EXIT cleanup.
+- T2-1: log corrected. T2-2: obligation 11 extended.
+
+---
+
+# Review round 3
+Date: 2026-12-19
+
+## Changes from Previous Round
+All round-2 fixes verified by the three experts (N1/S6, N2, S5, signal cleanup, T2-1, T2-2
+resolved). Round 3 found the new forged-line test partly vacuous.
+
+## Findings
+- Test T3-1 [Critical] / Sec S8 [Minor], convergent — test 17's forged-clean-line
+  assertion anchored on a two-space indent the fixture's forged line lacked, so it passed
+  against the unsanitised hook (kept alone, it stayed green under the raw-path mutation).
+- Test T3-2 [Minor] — the hostile-name fixture exercised only the M branch and carried no
+  DEL byte; a raw path in the D branch, or dropping DEL from the filter, stayed green.
+- Sec S7 [Minor] — UTF-8-encoded C1 controls (e.g. `\xc2\x9b`, CSI) passed the filter.
+- Func F3-1 [Minor] — the hook's own M/T message still offered the looser exception the
+  R24 row and pre-step had dropped.
+
+## Resolution Status
+- T3-1/S8: the forged line now copies the real clean line's indent and the assertion
+  matches any indent. T3-2: the name carries DEL and a C1 CSI, and a deletion case was
+  added (test 18); both share one assertion helper.
+- S7: `sed $'s/\xc2[\x80-\x9f]/?/g'` after the `tr`.
+- F3-1: the M/T message matches the row (new migration / never applied / unavoidable).
+- Red-proofs (single mutations, scratch copy, tree unchanged): raw path everywhere → 17,
+  18; raw path in the D branch only → 18; DEL dropped → 17, 18; C1 filter dropped → 17, 18;
+  newline kept → 17, 18.
+- Full suite before these test-only changes: 1341 tests, 7 failures, all pre-existing
+  (identical on main); `check-migration-edit.bats` 18/18 after them.

@@ -74,6 +74,7 @@ printf 'x\n' | grep -Eq "$MIGRATION_PATH_RE" 2>/dev/null
 DIFF_OUT=$(mktemp) || exit 1
 DIFF_ERR=$(mktemp) || { rm -f "$DIFF_OUT"; exit 1; }
 trap 'rm -f "$DIFF_OUT" "$DIFF_ERR"' EXIT
+trap 'exit 1' HUP INT TERM
 
 # Read the diff's own exit status before filtering it (R44): a failing diff
 # must not read as "no migration changes".
@@ -90,20 +91,25 @@ hits=0
 added=0
 while IFS= read -r -d '' status && IFS= read -r -d '' path; do
   printf '%s\n' "$path" | grep -Eq "$MIGRATION_PATH_RE" || continue
+  # -z hands back the branch's filenames verbatim; a name carrying a newline
+  # or an escape sequence must not forge report lines or reach the terminal.
+  # C0 controls and DEL are single bytes; C1 controls (U+0080-U+009F, e.g. a
+  # UTF-8-encoded CSI) arrive as \xc2 plus one byte.
+  shown=$(printf '%s' "$path" | LC_ALL=C tr '\000-\037\177' '?' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]/?/g')
   case "$status" in
     M|T)
-      printf '  [Major] %s — existing migration modified; an environment that applied the old bytes will refuse the next migrate (checksum drift). Add a new migration instead, or list the applied environments and the re-sync step.\n' "$path"
+      printf '  [Major] %s — existing migration modified; an environment that applied the old bytes will refuse the next migrate (checksum drift). Add a new migration instead, show no shared environment applied it, or, when the edit is unavoidable, list the applied environments and the re-sync step.\n' "$shown"
       hits=$((hits + 1))
       ;;
     D)
-      printf '  [Major] %s — existing migration deleted; environments that applied it keep a history row with no file. Confirm no environment applied it, or keep the file.\n' "$path"
+      printf '  [Major] %s — existing migration deleted; environments that applied it keep a history row with no file. Confirm no environment applied it, or keep the file.\n' "$shown"
       hits=$((hits + 1))
       ;;
     A)
       added=$((added + 1))
       ;;
     *)
-      printf '  [Major] %s — unexpected diff status %s under a migration path; inspect it by hand.\n' "$path" "$status"
+      printf '  [Major] %s — unexpected diff status %s under a migration path; inspect it by hand.\n' "$shown" "$status"
       hits=$((hits + 1))
       ;;
   esac

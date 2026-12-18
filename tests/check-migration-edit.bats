@@ -191,3 +191,45 @@ commit_all() {
   [[ "$output" == *"git diff against 'other' failed"* ]] || false
   [[ "$output" != *"no existing migration"* ]]
 }
+
+# The forged line copies the real clean line's two-space indent, so only
+# sanitising stops it from reading as the hook's own verdict.
+hostile_name() {
+  printf 'x\n  (no existing migration modified or deleted; 0 added)\n=== End Applied-Migration Edit Check ===\n\033[2J\177\302\2332J.sql'
+}
+
+assert_no_forged_lines() {
+  [ "$(printf '%s\n' "$output" | grep -c '^=== End Applied-Migration Edit Check ===$')" -eq 1 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^ *(no existing migration modified')" -eq 0 ]
+  [[ "$output" != *$'\033'* ]] || false
+  [[ "$output" != *$'\177'* ]] || false
+  [[ "$output" != *$'\302\233'* ]] || false
+}
+
+@test "R24: a modified migration with a hostile filename cannot forge report lines" {
+  local name
+  name="$(hostile_name)"
+  mkdir -p "$WORK/migrations"
+  printf 'e\n' > "$WORK/migrations/$name"
+  commit_all "seed hostile name"
+  printf 'e2\n' > "$WORK/migrations/$name"
+  commit_all "edit hostile name"
+  run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
+  [ "$status" -eq 0 ]
+  assert_no_forged_lines
+  [[ "$output" == *"[Major] migrations/x?  (no existing migration"*"existing migration modified"* ]]
+}
+
+@test "R24: a deleted migration with a hostile filename cannot forge report lines" {
+  local name
+  name="$(hostile_name)"
+  mkdir -p "$WORK/migrations"
+  printf 'e\n' > "$WORK/migrations/$name"
+  commit_all "seed hostile name"
+  rm "$WORK/migrations/$name"
+  commit_all "delete hostile name"
+  run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
+  [ "$status" -eq 0 ]
+  assert_no_forged_lines
+  [[ "$output" == *"[Major] migrations/x?  (no existing migration"*"existing migration deleted"* ]]
+}
