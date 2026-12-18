@@ -163,3 +163,32 @@ resolved). Round 3 found the new forged-line test partly vacuous.
   newline kept → 17, 18.
 - Full suite before these test-only changes: 1341 tests, 7 failures, all pre-existing
   (identical on main); `check-migration-edit.bats` 18/18 after them.
+
+---
+
+# Review round 4
+Date: 2026-12-19
+
+## Changes from Previous Round
+Round-3 fixes verified. Functionality and Security: No findings. Testing reproduced every
+round-3 red-proof and showed each `assert_no_forged_lines` assertion, and each final
+assertion, goes red alone under a single mutation; BSD `sed` under `LC_ALL=C` replaces only
+U+0080–U+009F and leaves other multibyte UTF-8 byte-identical.
+
+## Findings
+- Test T4-1 [Minor] — reverting the `*)` branch alone to the raw path stays green.
+
+## Resolution Status
+### T4-1 [Minor] unexpected-status branch sanitisation untested — Accepted
+- Anti-Deferral check: acceptable risk.
+- Justification: worst case, a hostile filename forges report lines only through a status
+  git does not emit here; likelihood nil for a commit-to-commit diff with `--no-renames`
+  (A/D/M/T only, confirmed in rounds 2 and 4); cost-to-fix is a PATH-shimmed fake `git`,
+  a test of a fake rather than of git's real output.
+- Orchestrator sign-off: the branch stays defensive and uses `$shown` like the others.
+
+## Termination
+Round 4 raised no Critical or Major finding and the only Minor is accepted above. Residuals
+recorded as outside the threat model: a raw single 8-bit C1 byte (invalid UTF-8, not acted
+on by a UTF-8 terminal) and bidi/format characters (change rendering, cannot add a line).
+Review complete.
