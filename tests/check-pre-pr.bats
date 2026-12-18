@@ -5,6 +5,10 @@
 
 bats_require_minimum_version 1.5.0
 
+# Every standalone `[[ ... ]]` assertion carries `|| return 1`: bash < 4.1
+# (macOS /bin/bash 3.2) does not apply errexit to a failing [[ ]], so without
+# it the line asserts nothing unless it is the test's last command.
+
 SCRIPT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)/hooks/check-pre-pr.sh"
 
 setup() {
@@ -30,6 +34,9 @@ teardown() {
   # The run-count fixture lives OUTSIDE $TMPREPO (a counter inside the repo
   # would mutate the fingerprint and defeat cache-hit tests) — remove it too.
   rm -f "$TMPREPO/../run-count-$(basename "$TMPREPO")"
+  # Push-target fixtures (worktrees, the ran-in log) are siblings for the same
+  # reason; removed here so a failing assertion cannot leak them.
+  rm -rf "$TMPREPO/../ptwt-$(basename "$TMPREPO")"*
   rm -rf "$TMPREPO"
 }
 
@@ -69,51 +76,51 @@ commit_baseline() {
 @test "pass: non-Bash tool" {
   run run_hook Read ""
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "pass: Bash with non-push command" {
   run run_hook Bash "ls -la"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "pass: git push but no scripts/pre-pr.sh in repo" {
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "pass: gh pr create but no scripts/pre-pr.sh in repo" {
   run run_hook Bash "gh pr create --title foo --body bar"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "pass: git fetch (not a push verb)" {
   write_script '#!/bin/bash' 'exit 1'
   run run_hook Bash "git fetch origin"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "pass: git pushd (substring false-positive avoidance)" {
   write_script '#!/bin/bash' 'exit 1'
   run run_hook Bash "pushd /tmp"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "pass: 'git pushd' (verb extending 'push' must not match)" {
   write_script '#!/bin/bash' 'exit 1'
   run run_hook Bash "git pushd /some/repo"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "pass: malformed JSON on stdin fails open" {
   run bash -c "printf 'garbage not json' | bash '$SCRIPT'"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$status" -eq 0 ]
 }
 
@@ -122,14 +129,14 @@ commit_baseline() {
   chmod -x scripts/pre-pr.sh
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "pass: outside any git repo, no CLAUDE_PROJECT_DIR" {
   cd /
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 # ============================================================
@@ -140,14 +147,14 @@ commit_baseline() {
   write_script '#!/bin/bash' 'echo ok' 'exit 0'
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "pass: gh pr create and pre-pr.sh exits 0" {
   write_script '#!/bin/bash' 'exit 0'
   run run_hook Bash "gh pr create --draft"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 # ============================================================
@@ -157,32 +164,32 @@ commit_baseline() {
 @test "block: git push and pre-pr.sh exits non-zero" {
   write_script '#!/bin/bash' 'echo FAIL' 'exit 1'
   run run_hook Bash "git push origin main"
-  [[ "$output" == *'"decision":"block"'* ]]
-  [[ "$output" == *"pre-pr.sh"* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
+  [[ "$output" == *"pre-pr.sh"* ]] || return 1
 }
 
 @test "block: gh pr create and pre-pr.sh exits non-zero" {
   write_script '#!/bin/bash' 'exit 2'
   run run_hook Bash "gh pr create --title foo"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 }
 
 @test "block: git push --force-with-lease still gated by pre-pr.sh" {
   write_script '#!/bin/bash' 'exit 1'
   run run_hook Bash "git push --force-with-lease origin main"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 }
 
 @test "block: rtk-rewritten git push still gated" {
   write_script '#!/bin/bash' 'exit 1'
   run run_hook Bash "rtk git push origin main"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 }
 
 @test "block reason contains pre-pr.sh stdout" {
   write_script '#!/bin/bash' 'echo SENTINEL_OUTPUT' 'exit 1'
   run run_hook Bash "git push"
-  [[ "$output" == *"SENTINEL_OUTPUT"* ]]
+  [[ "$output" == *"SENTINEL_OUTPUT"* ]] || return 1
 }
 
 # ============================================================
@@ -192,25 +199,25 @@ commit_baseline() {
 @test "block: 'git push;echo done' (semicolon separator)" {
   write_script '#!/bin/bash' 'exit 1'
   run run_hook Bash "git push;echo done"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 }
 
 @test "block: 'git push|tee log' (pipe separator)" {
   write_script '#!/bin/bash' 'exit 1'
   run run_hook Bash "git push|tee log"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 }
 
 @test "block: '(git push)' (subshell wrap)" {
   write_script '#!/bin/bash' 'exit 1'
   run run_hook Bash "(git push)"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 }
 
 @test "block: 'git push&&echo done' (logical-and)" {
   write_script '#!/bin/bash' 'exit 1'
   run run_hook Bash "git push&&echo done"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 }
 
 @test "block: symlinked scripts/pre-pr.sh still gated" {
@@ -222,7 +229,7 @@ EOF
   chmod +x target/real-pre-pr.sh
   ln -s "$(pwd)/target/real-pre-pr.sh" scripts/pre-pr.sh
   run run_hook Bash "git push origin main"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 }
 
 # ============================================================
@@ -234,12 +241,12 @@ EOF
     'python3 -c "import sys; sys.stdout.write(\"X\" * 5000); sys.stdout.write(\"\\nTAIL_SENTINEL\\n\")"' \
     'exit 1'
   run run_hook Bash "git push"
-  [[ "$output" == *'"decision":"block"'* ]]
-  [[ "$output" == *"truncated to last 4000 bytes"* ]]
-  [[ "$output" == *"TAIL_SENTINEL"* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
+  [[ "$output" == *"truncated to last 4000 bytes"* ]] || return 1
+  [[ "$output" == *"TAIL_SENTINEL"* ]] || return 1
   # Truncation note uses basename only — should not contain a leading slash
   # near the "preserved" word, only $TMPDIR/<basename>.
-  [[ "$output" == *'preserved in $TMPDIR/pre-pr-gate.'* ]]
+  [[ "$output" == *'preserved in $TMPDIR/pre-pr-gate.'* ]] || return 1
 }
 
 # ============================================================
@@ -251,7 +258,7 @@ EOF
   input=$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')
   run env SKIP_PRE_PR_GATE=1 bash -c 'bash "$1"' _ "$SCRIPT" <<<"$input"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 }
 
 @test "SKIP_PRE_PR_GATE=1 emits stderr breadcrumb" {
@@ -259,8 +266,8 @@ EOF
   input=$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push"}}')
   # `run` merges stderr by default in bats 1.5+; the breadcrumb should appear.
   run env SKIP_PRE_PR_GATE=1 bash -c 'bash "$1" 2>&1' _ "$SCRIPT" <<<"$input"
-  [[ "$output" == *"SKIP_PRE_PR_GATE=1"* ]]
-  [[ "$output" == *"bypassing"* ]]
+  [[ "$output" == *"SKIP_PRE_PR_GATE=1"* ]] || return 1
+  [[ "$output" == *"bypassing"* ]] || return 1
 }
 
 # ============================================================
@@ -320,11 +327,11 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   run bash -c 'bash "$1" 2>&1' _ "$SCRIPT" <<<"$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')"
-  [[ "$output" != *'"decision"'* ]]
-  [[ "$output" == *"already passed for identical source state"* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [[ "$output" == *"already passed for identical source state"* ]] || return 1
 
   [ "$(wc -l <"$counter")" -eq 1 ]
 }
@@ -336,7 +343,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   printf 'changed\n' >> scripts/pre-pr.sh
   chmod +x scripts/pre-pr.sh
@@ -352,7 +359,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   printf 'untracked\n' > untracked-file.txt
 
@@ -368,7 +375,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   # Content change in the dash-named file MUST invalidate the cache. An
@@ -390,7 +397,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   # GNU sha256sum treats a bare '-' operand as stdin even after '--'; the
@@ -409,7 +416,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   printf 'more\n' > another-file.txt
   git add another-file.txt
@@ -426,7 +433,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   local cache_file old_stamp new_stamp fp
   cache_file="$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass"
@@ -448,11 +455,11 @@ write_counting_script() {
 
   run env PRE_PR_CACHE_TTL=0 bash -c 'bash "$1"' _ "$SCRIPT" <<<"$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ ! -e "$cache_file" ]
 
   run env PRE_PR_CACHE_TTL=0 bash -c 'bash "$1"' _ "$SCRIPT" <<<"$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ ! -e "$cache_file" ]
 
   [ "$(wc -l <"$counter")" -eq 2 ]
@@ -464,10 +471,10 @@ write_counting_script() {
   commit_baseline
 
   run run_hook Bash "git push origin main"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 
   run run_hook Bash "git push origin main"
-  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
 
   [ "$(wc -l <"$counter")" -eq 2 ]
 }
@@ -479,14 +486,14 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   local cache_file
   cache_file="$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass"
   printf 'not-a-valid-cache-line\n' > "$cache_file"
 
   run run_hook Bash "git push origin main"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 2 ]
 }
 
@@ -497,7 +504,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   local cache_file real_target
   cache_file="$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass"
@@ -507,7 +514,7 @@ write_counting_script() {
   ln -s "$real_target" "$cache_file"
 
   run run_hook Bash "git push origin main"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 2 ]
 }
 
@@ -528,7 +535,7 @@ write_counting_script() {
   [ "$status" -eq 0 ]
 
   run run_hook Bash "git push origin main"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   [ "$(wc -l <"$counter")" -eq 1 ]
 }
@@ -542,10 +549,10 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   run run_hook Bash "git push origin main"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   # No cache recorded after the first (mutating) run means the second push
   # re-executed the script rather than skipping — observe via a second
@@ -561,7 +568,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   local cache_file fp future_stamp
   cache_file="$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass"
@@ -579,7 +586,7 @@ write_counting_script() {
 
   run run_direct
   [ "$status" -eq 0 ]
-  [[ "$output" == *"no scripts/pre-pr.sh"* ]]
+  [[ "$output" == *"no scripts/pre-pr.sh"* ]] || return 1
 }
 
 @test "T14: run mode, unknown arg -> exit 2, usage on stderr" {
@@ -588,7 +595,7 @@ write_counting_script() {
 
   run bash -c 'bash "$1" bogus-arg 2>&1' _ "$SCRIPT"
   [ "$status" -eq 2 ]
-  [[ "$output" == *"Usage: check-pre-pr.sh [run]"* ]]
+  [[ "$output" == *"Usage: check-pre-pr.sh [run]"* ]] || return 1
 }
 
 @test "T14b: run mode with extra arg -> exit 2, usage on stderr (C4: run takes no other args)" {
@@ -597,7 +604,7 @@ write_counting_script() {
 
   run bash -c 'bash "$1" run extra-arg 2>&1 </dev/null' _ "$SCRIPT"
   [ "$status" -eq 2 ]
-  [[ "$output" == *"Usage: check-pre-pr.sh [run]"* ]]
+  [[ "$output" == *"Usage: check-pre-pr.sh [run]"* ]] || return 1
 }
 
 @test "T15: run mode outside any git repo, no CLAUDE_PROJECT_DIR -> exit 2, stderr note" {
@@ -606,7 +613,7 @@ write_counting_script() {
 
   run bash -c 'cd "$1" && unset CLAUDE_PROJECT_DIR && bash "$2" run </dev/null 2>&1' _ "$outside" "$SCRIPT"
   [ "$status" -eq 2 ]
-  [[ "$output" == *"could not resolve repo root — gate not run"* ]]
+  [[ "$output" == *"could not resolve repo root — gate not run"* ]] || return 1
 
   rm -rf "$outside"
 }
@@ -617,7 +624,7 @@ write_counting_script() {
 
   run run_direct
   [ "$status" -eq 0 ]
-  [[ "$output" == *"PASSTHROUGH_SENTINEL"* ]]
+  [[ "$output" == *"PASSTHROUGH_SENTINEL"* ]] || return 1
 }
 
 @test "T18: PRE_PR_CACHE_TTL=999999999, stamp aged past the 86400 cap -> cache miss (cap enforced)" {
@@ -627,7 +634,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   local cache_file fp stamp
   cache_file="$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass"
@@ -646,7 +653,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   local cache_file fp stamp
   cache_file="$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass"
@@ -665,13 +672,13 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   # Malformed TTL = unset; with no declaration present that means cache
   # OFF (opt-in model), so the gate runs despite the fresh cache entry.
   run env PRE_PR_CACHE_TTL=abc bash -c 'bash "$1" 2>&1' _ "$SCRIPT" <<<"$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')"
-  [[ "$output" != *'"decision"'* ]]
-  [[ "$output" == *"is not a non-negative integer; treating as unset"* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [[ "$output" == *"is not a non-negative integer; treating as unset"* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 2 ]
 }
 
@@ -682,7 +689,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   local cache_file fp stamp
   cache_file="$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass"
@@ -706,9 +713,9 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   run run_hook Bash "git push origin main"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 2 ]
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
 }
@@ -722,9 +729,9 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   run run_hook Bash "git push origin main"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 }
 
@@ -738,7 +745,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   # The ignored file is excluded from git listings; only the declaration
@@ -760,7 +767,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   printf 'UNSAFE\n' > gate.dat
@@ -783,7 +790,7 @@ write_counting_script() {
   run timeout 30 bash -c 'printf "%s" "$1" | bash "$2"' _ \
     "$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')" "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   # The symlink's TARGET STRING is fingerprint content.
@@ -803,7 +810,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   chmod +x tool.sh
@@ -820,7 +827,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   rm victim.txt
@@ -838,10 +845,10 @@ write_counting_script() {
   run env PRE_PR_CACHE_MAX_FILE_BYTES=10 bash -c 'printf "%s" "$1" | bash "$2"' _ \
     "$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')" "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   run env PRE_PR_CACHE_MAX_FILE_BYTES=10 bash -c 'printf "%s" "$1" | bash "$2"' _ \
     "$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')" "$SCRIPT"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 2 ]
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
 }
@@ -856,7 +863,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   # State B: delete c, retarget a so its target embeds what a forged
@@ -879,8 +886,8 @@ write_counting_script() {
   run bash -c 'printf "%s" "$1" | bash "$2" 2>&1' _ \
     "$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')" "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
-  [[ "$output" == *"does not exist — entries are literal paths, globs are not expanded"* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [[ "$output" == *"does not exist — entries are literal paths, globs are not expanded"* ]] || return 1
 }
 
 @test "T30: declared ignored DIRECTORY -> fingerprinting aborts (fail closed), gate runs every push" {
@@ -893,11 +900,11 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   # A directory contributes no recursive content hash; failing closed means
   # the second push cannot be a stale hit even on an unchanged tree.
   run run_hook Bash "git push origin main"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 2 ]
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
 
@@ -921,7 +928,7 @@ write_counting_script() {
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   # gitlink is a dir in the worktree -> fingerprint aborts -> never cached.
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
 
@@ -945,7 +952,7 @@ write_counting_script() {
   # cache file is never written, and two passes both run.
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
   run run_hook Bash "git push origin main"
   [ "$(wc -l <"$counter")" -eq 2 ]
@@ -972,7 +979,7 @@ PY
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
 
   # Swap the FIFO for a socket — a type change a gate testing [ -p ] would
   # reject. Skip only if the sandbox forbids AF_UNIX bind.
@@ -996,9 +1003,9 @@ PY
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   run run_hook Bash "git push origin main"
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
   # The declaration file lives in .git, so it never shows up as a worktree change.
   [ -z "$(git status --porcelain)" ]
@@ -1015,7 +1022,7 @@ PY
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   # Non-vacuity guard: an UNCHANGED tree must actually skip (proves the
@@ -1042,7 +1049,7 @@ PY
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ "$(wc -l <"$counter")" -eq 1 ]
 
   # A change to the TEAM-declared file invalidates.
@@ -1081,7 +1088,7 @@ PY
   # is what makes both explicit rather than incidental.)
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
 
   printf 'UNSAFE\n' > .gate-state
@@ -1105,7 +1112,7 @@ PY
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
 
   printf 'UNSAFE\n' > .gate-state
@@ -1132,7 +1139,7 @@ PY
 
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   run run_hook Bash "git push origin main"
   [ "$(wc -l <"$counter")" -eq 1 ]
 
@@ -1158,7 +1165,7 @@ PY
   run timeout 30 bash -c 'printf "%s" "$1" | bash "$2"' _ \
     "$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')" "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
 
   rm -f "$decl"
@@ -1176,7 +1183,7 @@ PY
   run timeout 30 bash -c 'printf "%s" "$1" | bash "$2"' _ \
     "$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')" "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
 
   rm -f "$decl"
@@ -1192,7 +1199,7 @@ PY
   run timeout 30 bash -c 'printf "%s" "$1" | bash "$2"' _ \
     "$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')" "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
 }
 
@@ -1216,7 +1223,7 @@ PY
   # which never follows a symlink. Two pushes both run.
   run run_hook Bash "git push origin main"
   [ "$status" -eq 0 ]
-  [[ "$output" != *'"decision"'* ]]
+  [[ "$output" != *'"decision"'* ]] || return 1
   run run_hook Bash "git push origin main"
   [ "$(wc -l <"$counter")" -eq 2 ]
   [ ! -e "$(git rev-parse --absolute-git-dir)/claude-pre-pr-pass" ]
@@ -1235,113 +1242,413 @@ PY
 }
 
 # ============================================================
-# PUSH TARGET — the gate must verify the tree being pushed
+# PUSH TARGET — the gate must verify the tree(s) being pushed
 # ============================================================
 
 # push_target_setup: a committed HEAD on the current branch, plus a branch
-# `other` one commit ahead of it that is NOT checked out. The script records
-# the directory it ran in, outside every tree, so a test can tell where the
-# gate actually ran.
+# `other` one commit ahead of it that is NOT checked out, and a tag `vold` on
+# it. The script appends "<cwd>|<tree its own copy lives in>" to RAN_IN, a
+# file outside every tree, so a test can tell which copy ran and where.
 push_target_setup() {
-  write_script '#!/bin/bash' 'pwd -P >> "$RAN_IN"' 'exit 0'
+  write_script '#!/bin/bash' \
+    'printf "%s|%s\n" "$(pwd -P)" "$(cd "$(dirname "$0")/.." && pwd -P)" >> "$RAN_IN"' \
+    'exit 0'
   commit_baseline
   CUR=$(git symbolic-ref --short HEAD)
   git switch -q -c other
   echo more > more.txt
   git add more.txt
   git commit -q -m other
+  git tag vold
   git switch -q "$CUR"
-  export RAN_IN="$TMPREPO/../ran-in-$(basename "$TMPREPO")"
+  PT="$TMPREPO/../ptwt-$(basename "$TMPREPO")"
+  export RAN_IN="$PT-ran-in"
   rm -f "$RAN_IN"
+  # Every run must reach the script: a pass-cache hit would hide which tree
+  # was gated.
+  export PRE_PR_CACHE_TTL=0
 }
 
-push_target_teardown() {
-  rm -f "$RAN_IN"
-  [ -z "${WT:-}" ] || rm -rf "$WT"
+# pt_worktree <name> <branch>: a worktree of this repository; echoes its path.
+pt_worktree() {
+  local wt="$PT-$1"
+  git worktree add -q "$wt" "$2"
+  (cd "$wt" && pwd -P)
 }
+
+# ran_line <dir>: the RAN_IN line a run of <dir>'s own script in <dir> writes.
+ran_line() {
+  local d
+  d=$(cd "$1" && pwd -P)
+  printf '%s|%s' "$d" "$d"
+}
+
+run_hook_cwd() {
+  local input
+  input=$(jq -nc --arg c "$1" --arg d "$2" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}')
+  printf '%s' "$input" | bash "$SCRIPT"
+}
+
+assert_blocked_not_run() {
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
+  [ ! -e "$RAN_IN" ]
+}
+
+# --- deny: a source revision that is not the pushing tree's HEAD ---
 
 @test "push target: refspec naming a branch that is not HEAD -> block, script not run" {
   push_target_setup
   run run_hook Bash "git push -u origin other"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'"decision":"block"'* ]]
-  [[ "$output" == *"sends branch 'other'"* ]]
-  [ ! -e "$RAN_IN" ]
-  push_target_teardown
+  assert_blocked_not_run
+  [[ "$output" == *"sends 'other'"* ]] || return 1
+  [[ "$output" == *"git switch other"* ]] || return 1
 }
 
-@test "push target: src:dst refspec with a non-HEAD source -> block" {
+@test "push target: +src:dst refspec with a non-HEAD source -> block" {
   push_target_setup
   run run_hook Bash "git push origin +other:refs/heads/release"
-  [[ "$output" == *'"decision":"block"'* ]]
-  [[ "$output" == *"sends branch 'other'"* ]]
-  [ ! -e "$RAN_IN" ]
-  push_target_teardown
+  assert_blocked_not_run
 }
 
-@test "push target: gh pr create --head <non-HEAD branch> -> block" {
+@test "push target: full refs/heads/ source -> block, guidance names the branch" {
   push_target_setup
-  run run_hook Bash "gh pr create --title t --head owner:other --body b"
-  [[ "$output" == *'"decision":"block"'* ]]
-  [[ "$output" == *"sends branch 'other'"* ]]
-  [ ! -e "$RAN_IN" ]
-  push_target_teardown
+  run run_hook Bash "git push origin refs/heads/other"
+  assert_blocked_not_run
+  [[ "$output" == *"git switch other"* ]] || return 1
 }
+
+@test "push target: rev expression source (HEAD~1:x) -> block, guidance detaches" {
+  push_target_setup
+  git commit -q --allow-empty -m second
+  run run_hook Bash "git push origin HEAD~1:refs/heads/x"
+  assert_blocked_not_run
+  [[ "$output" == *"git switch --detach HEAD~1"* ]] || return 1
+}
+
+@test "push target: literal sha source -> block" {
+  push_target_setup
+  run run_hook Bash "git push origin $(git rev-parse other):refs/heads/$CUR"
+  assert_blocked_not_run
+}
+
+@test "push target: tag on another commit, by name and by the tag keyword -> block" {
+  push_target_setup
+  run run_hook Bash "git push origin vold"
+  assert_blocked_not_run
+  run run_hook Bash "git push origin tag vold"
+  assert_blocked_not_run
+}
+
+@test "push target: --all / --mirror -> block" {
+  push_target_setup
+  run run_hook Bash "git push --all origin"
+  assert_blocked_not_run
+  [[ "$output" == *"every local branch"* ]] || return 1
+  run run_hook Bash "git push --mirror origin"
+  assert_blocked_not_run
+}
+
+@test "push target: pattern refspec -> block" {
+  push_target_setup
+  run run_hook Bash "git push origin 'refs/heads/*:refs/heads/*'"
+  assert_blocked_not_run
+  [[ "$output" == *"pattern"* ]] || return 1
+}
+
+@test "push target: gh pr create head forms (--head owner:x, -H x, --head=x, -Hx) -> block" {
+  push_target_setup
+  local form
+  for form in "--head owner:other" "-H other" "--head=other" "-Hother"; do
+    run run_hook Bash "gh pr create --title t $form --body b"
+    assert_blocked_not_run
+  done
+}
+
+@test "push target: global options before push (-c k=v, --no-pager) still parsed -> block" {
+  push_target_setup
+  run run_hook Bash "git -c core.x=y push origin other"
+  assert_blocked_not_run
+  run run_hook Bash "git --no-pager push origin other"
+  assert_blocked_not_run
+}
+
+@test "push target: a later push segment is checked too -> block" {
+  push_target_setup
+  run run_hook Bash "git push origin HEAD && git push origin other"
+  assert_blocked_not_run
+}
+
+@test "push target: backslash line continuation does not hide the refspec -> block" {
+  push_target_setup
+  run run_hook Bash "git push \\
+  origin other"
+  assert_blocked_not_run
+}
+
+# --- allow: what must still go through, gated in place ---
 
 @test "push target: refspec naming the checked-out branch -> gate runs here, no decision" {
   push_target_setup
   run --separate-stderr run_hook Bash "git push -u origin $CUR"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  [ "$(cat "$RAN_IN")" = "$(cd "$TMPREPO" && pwd -P)" ]
-  push_target_teardown
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
 }
 
-@test "push target: HEAD refspec and a branch at the same commit both pass" {
+@test "push target: HEAD, @ and a branch at the same commit pass" {
   push_target_setup
   git branch same-tip
-  run run_hook Bash "git push origin HEAD same-tip"
-  [[ "$output" != *'"decision"'* ]]
-  [ -e "$RAN_IN" ]
-  push_target_teardown
+  run run_hook Bash "git push origin HEAD @:refs/heads/y same-tip $(git rev-parse HEAD):refs/heads/z"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
 }
 
-@test "push target: --delete of another branch is not blocked" {
+@test "push target: --delete of another branch is not blocked and the gate still runs" {
   push_target_setup
   run run_hook Bash "git push origin --delete other"
-  [[ "$output" != *'"decision"'* ]]
-  push_target_teardown
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
 }
 
-@test "push target: 'cd <worktree> && git push' runs the script in that worktree" {
+@test "push target: --repo names the repository, so the next word is not a refspec" {
   push_target_setup
-  WT="$TMPREPO/../wt-$(basename "$TMPREPO")"
-  git worktree add -q "$WT" other
-  run --separate-stderr run_hook Bash "cd $WT && git push -u origin other"
+  run run_hook Bash "git push --repo origin other"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ -e "$RAN_IN" ]
+}
+
+@test "push target: gh pr create without --head, and -H inside a quoted title, pass" {
+  push_target_setup
+  run run_hook Bash "gh pr create --title t --body b"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  run run_hook Bash "gh pr create --title \"fix -H other\" --body 'see --head other'"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  # A value-taking option consumes its value even when it looks like -H.
+  run run_hook Bash "gh pr create --title t --body '-Hother'"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(wc -l <"$RAN_IN")" -eq 3 ]
+}
+
+@test "push target: redirections and a pipeline after the push are not refspecs" {
+  push_target_setup
+  run run_hook Bash "git push origin HEAD 2>&1 | tail -3 > /dev/null"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  # A redirect target named like a branch is a file, not a refspec.
+  run run_hook Bash "git push origin HEAD > other 2>&1"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort -u "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
+}
+
+@test "push target: push text inside a quoted argument is not a push segment" {
+  push_target_setup
+  run run_hook Bash "git commit --allow-empty -m 'stop git push origin other'"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  # The text still matches the verb pattern, so the project gate runs (as before).
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
+}
+
+@test "push target: -c / -C values are consumed, so 'push' as a value is not the verb" {
+  push_target_setup
+  run run_hook Bash "git -c push.default=current status"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  run run_hook Bash "git -C push status"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ ! -e "$RAN_IN" ]
+}
+
+@test "push target: a heredoc body mentioning a push is not parsed" {
+  push_target_setup
+  run run_hook Bash "cat > notes.txt <<'EOF'
+git push origin other
+EOF
+git push origin HEAD"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
+}
+
+# --- retarget: a push from another worktree is gated in that worktree ---
+
+@test "push target: 'cd <worktree> && git push' runs that worktree's own script there" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  run --separate-stderr run_hook Bash "cd $wt && git push -u origin other"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  [ "$(cat "$RAN_IN")" = "$(cd "$WT" && pwd -P)" ]
-  [[ "$stderr" == *"running its scripts/pre-pr.sh there"* ]]
-  push_target_teardown
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$wt")" ]
+  [[ "$stderr" == *"gating the pushed tree(s): $wt"* ]] || return 1
 }
 
 @test "push target: 'git -C <worktree> push' runs the script in that worktree" {
   push_target_setup
-  WT="$TMPREPO/../wt-$(basename "$TMPREPO")"
-  git worktree add -q "$WT" other
-  run run_hook Bash "git -C $WT push"
-  [[ "$output" != *'"decision"'* ]]
-  [ "$(cat "$RAN_IN")" = "$(cd "$WT" && pwd -P)" ]
-  push_target_teardown
+  local wt
+  wt=$(pt_worktree wt other)
+  run run_hook Bash "git -C $wt push"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$wt")" ]
+}
+
+@test "push target: quoted worktree path with a space, via cd and via -C" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree "w t" other)
+  run run_hook Bash "cd \"$wt\" && git push"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  run run_hook Bash "git -C '$wt' push origin other"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort -u "$RAN_IN")" = "$(ran_line "$wt")" ]
+  [ "$(wc -l <"$RAN_IN")" -eq 2 ]
+}
+
+@test "push target: the session cwd (hook input .cwd) is where a bare push runs" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  run run_hook_cwd "git push" "$wt"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$wt")" ]
+}
+
+@test "push target: cd ~ and a relative cd chain are followed" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  HOME="$wt" run run_hook Bash "cd ~ && git push"
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$wt")" ]
+  rm -f "$RAN_IN"
+  run run_hook Bash "cd .. && cd $(basename "$wt") && git push"
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$wt")" ]
+}
+
+@test "push target: two pushes from two trees gate both" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  run run_hook Bash "git -C $wt push origin other && git push origin $CUR"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort "$RAN_IN")" = "$(printf '%s\n%s' "$(ran_line "$TMPREPO")" "$(ran_line "$wt")" | sort)" ]
+}
+
+@test "push target: a gated tree without an executable script is refused when the project has one" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  chmod -x "$wt/scripts/pre-pr.sh"
+  run run_hook Bash "cd $wt && git push"
+  assert_blocked_not_run
+  [[ "$output" == *"no executable scripts/pre-pr.sh"* ]] || return 1
+}
+
+@test "push target: a failing worktree gate blocks and names the tree when several run" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  printf '#!/bin/bash\necho wt-gate-red\nexit 1\n' > "$wt/scripts/pre-pr.sh"
+  run run_hook Bash "git -C $wt push origin other && git push origin $CUR"
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
+  [[ "$output" == *"wt-gate-red"* ]] || return 1
+  [[ "$output" == *"(in $wt)"* ]] || return 1
+}
+
+# --- ambiguous replay: never fewer trees than the project dir + start cwd ---
+
+@test "push target: a subshell cd keeps gating the project dir as well" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  run run_hook Bash "(cd $wt && git status) ; git push origin HEAD"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  grep -qxF "$(ran_line "$TMPREPO")" "$RAN_IN"
+}
+
+@test "push target: bash -c wrapping a cd still gates the project dir" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  run run_hook Bash "bash -c 'cd $wt && git push'"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  grep -qxF "$(ran_line "$TMPREPO")" "$RAN_IN"
+}
+
+@test "push target: a push handed to another shell keeps gating the project dir" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  # The parse sees only the -C push into $wt; the sh -c one pushes $TMPREPO.
+  run run_hook Bash "git -C $wt push origin other && sh -c 'git push origin HEAD'"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  grep -qxF "$(ran_line "$TMPREPO")" "$RAN_IN"
+  grep -qxF "$(ran_line "$wt")" "$RAN_IN"
+}
+
+@test "push target: a push from a literal path that does not exist yet is refused" {
+  push_target_setup
+  run run_hook Bash "git worktree add ../ptwt-new other && cd ../ptwt-new && git push"
+  assert_blocked_not_run
+  [[ "$output" == *"does not exist when the command starts"* ]] || return 1
+  run run_hook Bash "git -C ../ptwt-new push"
+  assert_blocked_not_run
+}
+
+@test "push target: an unresolvable cd keeps gating the project dir and the start cwd" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  run run_hook_cwd "cd \$SOMEWHERE && git push" "$wt"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  grep -qxF "$(ran_line "$TMPREPO")" "$RAN_IN"
+  grep -qxF "$(ran_line "$wt")" "$RAN_IN"
+}
+
+@test "push target: a ~user cd the replay cannot resolve also gates the project dir" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  # No '$' anywhere: only the cd resolution itself can mark this inexact.
+  run run_hook_cwd "cd ~no-such-user-pt/x && git push origin HEAD" "$wt"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  grep -qxF "$(ran_line "$TMPREPO")" "$RAN_IN"
+  grep -qxF "$(ran_line "$wt")" "$RAN_IN"
+}
+
+@test "push target: an expansion in a refspec also gates the project dir" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  # \$BR may name any branch: the replay cannot tell which, so it is inexact.
+  run run_hook_cwd "git push origin \$BR" "$wt"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  grep -qxF "$(ran_line "$TMPREPO")" "$RAN_IN"
+  grep -qxF "$(ran_line "$wt")" "$RAN_IN"
+}
+
+@test "push target: a push handed to another shell from a worktree also gates that worktree" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  # No push is recorded at all, so the start cwd is gated only by the union.
+  run run_hook_cwd "sh -c 'git push origin HEAD'" "$wt"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  grep -qxF "$(ran_line "$TMPREPO")" "$RAN_IN"
+  grep -qxF "$(ran_line "$wt")" "$RAN_IN"
 }
 
 @test "push target: a push from an unrelated repository keeps gating REPO_ROOT" {
   push_target_setup
-  WT="$TMPREPO/../unrelated-$(basename "$TMPREPO")"
-  mkdir -p "$WT"
-  (cd "$WT" && git init -q && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m x)
-  run run_hook Bash "cd $WT && git push origin other"
-  [[ "$output" != *'"decision"'* ]]
-  [ "$(cat "$RAN_IN")" = "$(cd "$TMPREPO" && pwd -P)" ]
-  push_target_teardown
+  local other_repo="$PT-unrelated"
+  mkdir -p "$other_repo"
+  (cd "$other_repo" && git init -q && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m x)
+  run run_hook Bash "cd $other_repo && git push origin other"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
+}
+
+@test "push target: run mode from another worktree verifies that worktree" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  CLAUDE_PROJECT_DIR="$TMPREPO" run bash -c "cd '$wt' && bash '$SCRIPT' run </dev/null"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$wt")" ]
 }
