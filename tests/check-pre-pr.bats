@@ -1233,3 +1233,115 @@ PY
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
+# ============================================================
+# PUSH TARGET — the gate must verify the tree being pushed
+# ============================================================
+
+# push_target_setup: a committed HEAD on the current branch, plus a branch
+# `other` one commit ahead of it that is NOT checked out. The script records
+# the directory it ran in, outside every tree, so a test can tell where the
+# gate actually ran.
+push_target_setup() {
+  write_script '#!/bin/bash' 'pwd -P >> "$RAN_IN"' 'exit 0'
+  commit_baseline
+  CUR=$(git symbolic-ref --short HEAD)
+  git switch -q -c other
+  echo more > more.txt
+  git add more.txt
+  git commit -q -m other
+  git switch -q "$CUR"
+  export RAN_IN="$TMPREPO/../ran-in-$(basename "$TMPREPO")"
+  rm -f "$RAN_IN"
+}
+
+push_target_teardown() {
+  rm -f "$RAN_IN"
+  [ -z "${WT:-}" ] || rm -rf "$WT"
+}
+
+@test "push target: refspec naming a branch that is not HEAD -> block, script not run" {
+  push_target_setup
+  run run_hook Bash "git push -u origin other"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *"sends branch 'other'"* ]]
+  [ ! -e "$RAN_IN" ]
+  push_target_teardown
+}
+
+@test "push target: src:dst refspec with a non-HEAD source -> block" {
+  push_target_setup
+  run run_hook Bash "git push origin +other:refs/heads/release"
+  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *"sends branch 'other'"* ]]
+  [ ! -e "$RAN_IN" ]
+  push_target_teardown
+}
+
+@test "push target: gh pr create --head <non-HEAD branch> -> block" {
+  push_target_setup
+  run run_hook Bash "gh pr create --title t --head owner:other --body b"
+  [[ "$output" == *'"decision":"block"'* ]]
+  [[ "$output" == *"sends branch 'other'"* ]]
+  [ ! -e "$RAN_IN" ]
+  push_target_teardown
+}
+
+@test "push target: refspec naming the checked-out branch -> gate runs here, no decision" {
+  push_target_setup
+  run --separate-stderr run_hook Bash "git push -u origin $CUR"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(cat "$RAN_IN")" = "$(cd "$TMPREPO" && pwd -P)" ]
+  push_target_teardown
+}
+
+@test "push target: HEAD refspec and a branch at the same commit both pass" {
+  push_target_setup
+  git branch same-tip
+  run run_hook Bash "git push origin HEAD same-tip"
+  [[ "$output" != *'"decision"'* ]]
+  [ -e "$RAN_IN" ]
+  push_target_teardown
+}
+
+@test "push target: --delete of another branch is not blocked" {
+  push_target_setup
+  run run_hook Bash "git push origin --delete other"
+  [[ "$output" != *'"decision"'* ]]
+  push_target_teardown
+}
+
+@test "push target: 'cd <worktree> && git push' runs the script in that worktree" {
+  push_target_setup
+  WT="$TMPREPO/../wt-$(basename "$TMPREPO")"
+  git worktree add -q "$WT" other
+  run --separate-stderr run_hook Bash "cd $WT && git push -u origin other"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(cat "$RAN_IN")" = "$(cd "$WT" && pwd -P)" ]
+  [[ "$stderr" == *"running its scripts/pre-pr.sh there"* ]]
+  push_target_teardown
+}
+
+@test "push target: 'git -C <worktree> push' runs the script in that worktree" {
+  push_target_setup
+  WT="$TMPREPO/../wt-$(basename "$TMPREPO")"
+  git worktree add -q "$WT" other
+  run run_hook Bash "git -C $WT push"
+  [[ "$output" != *'"decision"'* ]]
+  [ "$(cat "$RAN_IN")" = "$(cd "$WT" && pwd -P)" ]
+  push_target_teardown
+}
+
+@test "push target: a push from an unrelated repository keeps gating REPO_ROOT" {
+  push_target_setup
+  WT="$TMPREPO/../unrelated-$(basename "$TMPREPO")"
+  mkdir -p "$WT"
+  (cd "$WT" && git init -q && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m x)
+  run run_hook Bash "cd $WT && git push origin other"
+  [[ "$output" != *'"decision"'* ]]
+  [ "$(cat "$RAN_IN")" = "$(cd "$TMPREPO" && pwd -P)" ]
+  push_target_teardown
+}

@@ -528,6 +528,156 @@ run_direct() {
   exit "$status"
 }
 
+# --- push target: is the tree pre-pr.sh checks the one being pushed? ---
+#
+# pre-pr.sh runs against a checked-out tree, so the gate only means something
+# for the commit that tree has at HEAD. Two pushes used to be gated on the
+# wrong tree, green for code the script never ran on:
+#   - a push run from another worktree of the same repository (`cd <wt> &&
+#     git push`, `git -C <wt> push`): the script ran in $CLAUDE_PROJECT_DIR.
+#     That one is retargeted: the script runs in the worktree being pushed.
+#   - a refspec or `gh pr create --head` naming a local branch whose tip is not
+#     the pushing worktree's HEAD. No checked-out tree holds that commit, so
+#     nothing can verify it: blocked, with what to do instead.
+# Best-effort parse of the first push segment. Whatever it cannot resolve (a
+# directory that is not a worktree of this repository, a name that is not a
+# local branch, a glob refspec, --all/--mirror/--delete) keeps the previous
+# behaviour, running the script in REPO_ROOT, rather than being blocked.
+
+# _git_common_dir <dir> -> stdout: absolute git common dir, or fail.
+_git_common_dir() {
+  local d
+  d=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null) || return 1
+  (cd "$1" && cd "$d" 2>/dev/null && pwd -P)
+}
+
+# _branch_tip <dir> <name> -> stdout: commit of local branch <name>, or fail.
+_branch_tip() {
+  local name="${2#refs/heads/}"
+  git -C "$1" rev-parse -q --verify "refs/heads/${name}^{commit}" 2>/dev/null
+}
+
+# _describe_head <dir> -> stdout: "<short sha> (<branch or detached HEAD>)".
+_describe_head() {
+  local sha branch
+  sha=$(git -C "$1" rev-parse --short HEAD 2>/dev/null || echo '?')
+  branch=$(git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null || echo 'detached HEAD')
+  printf '%s (%s)' "$sha" "$branch"
+}
+
+# resolve_push_target <command> <repo_root>
+# Sets PUSH_ROOT (the tree to run pre-pr.sh in; defaults to <repo_root>) and
+# PUSH_BLOCK (non-empty: the block reason). Always returns 0.
+resolve_push_target() {
+  local command="$1" repo_root="$2"
+  PUSH_ROOT="$repo_root"
+  PUSH_BLOCK=""
+
+  local flat line dir="" verb="" i j n gdir sep
+  local -a words args=()
+  # One segment per line: split on shell separators, drop quotes. The
+  # command text is only word-split, never evaluated. Parameter expansion,
+  # not sed: BSD sed writes a literal `n` for `\n` in a replacement.
+  flat="${command//\"/}"
+  flat="${flat//\'/}"
+  for sep in '&&' '||' ';' '|' '&' '(' ')'; do
+    flat="${flat//"$sep"/$'\n'}"
+  done
+  while IFS= read -r line; do
+    read -ra words <<<"$line" || true
+    n=${#words[@]}
+    [ "$n" -gt 0 ] || continue
+    if [ "${words[0]}" = cd ]; then
+      [ "$n" -ge 2 ] && dir="${words[1]}"
+      continue
+    fi
+    for ((i = 0; i < n; i++)); do
+      if [ "${words[i]}" = git ]; then
+        # git [-C <dir>] [-c k=v] [--opt] push ...
+        j=$((i + 1))
+        gdir=""
+        while [ "$j" -lt "$n" ]; do
+          case "${words[j]}" in
+            -C) gdir="${words[j + 1]:-}"; j=$((j + 2)) ;;
+            -c) j=$((j + 2)) ;;
+            -*) j=$((j + 1)) ;;
+            *) break ;;
+          esac
+        done
+        if [ "${words[j]:-}" = push ]; then
+          verb=push
+          [ -n "$gdir" ] && dir="$gdir"
+          args=("${words[@]:j+1}")
+          break
+        fi
+      elif [ "${words[i]}" = gh ] && [ "${words[i + 1]:-}" = pr ] && [ "${words[i + 2]:-}" = create ]; then
+        verb=pr
+        args=("${words[@]:i+3}")
+        break
+      fi
+    done
+    [ -n "$verb" ] && break
+  done <<<"$flat"
+  [ -n "$verb" ] || return 0
+
+  # Which worktree does the push run in? A `cd`/`-C` target, else our cwd.
+  case "$dir" in "~") dir="$HOME" ;; "~/"*) dir="$HOME/${dir#\~/}" ;; esac
+  [ -n "$dir" ] || dir="$PWD"
+  local push_top repo_common push_common push_head
+  push_top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
+  repo_common=$(_git_common_dir "$repo_root") || return 0
+  push_common=$(_git_common_dir "$push_top") || return 0
+  # Another repository altogether: not ours to judge.
+  [ "$push_common" = "$repo_common" ] || return 0
+  # Compared as toplevels: REPO_ROOT may spell the same tree differently.
+  [ "$push_top" = "$(git -C "$repo_root" rev-parse --show-toplevel 2>/dev/null)" ] || PUSH_ROOT="$push_top"
+  push_head=$(git -C "$push_top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
+
+  # Source branches the push sends.
+  local -a srcs=()
+  local positional=0 skip_next=0 want_head=0 a
+  for a in "${args[@]+"${args[@]}"}"; do
+    if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
+    if [ "$want_head" -eq 1 ]; then want_head=0; srcs+=("$a"); continue; fi
+    if [ "$verb" = push ]; then
+      case "$a" in
+        --delete|-d|--all|--mirror|--branches) return 0 ;;
+        --repo|-o|--push-option|--receive-pack|--exec) skip_next=1 ;;
+        -*) ;;
+        *)
+          # First positional is the remote; the rest are refspecs.
+          positional=$((positional + 1))
+          if [ "$positional" -gt 1 ]; then
+            a="${a#+}"
+            srcs+=("${a%%:*}")
+          fi
+          ;;
+      esac
+    else
+      case "$a" in
+        --head|-H) want_head=1 ;;
+        --head=*) srcs+=("${a#--head=}") ;;
+      esac
+    fi
+  done
+
+  local src tip
+  for src in "${srcs[@]+"${srcs[@]}"}"; do
+    # gh accepts <owner>:<branch>.
+    [ "$verb" = pr ] && src="${src##*:}"
+    case "$src" in ""|HEAD|*'*'*) continue ;; esac
+    tip=$(_branch_tip "$push_top" "$src") || continue
+    if [ "$tip" != "$push_head" ]; then
+      PUSH_BLOCK=$(printf '%s\n%s\n%s' \
+        "check-pre-pr: this push sends branch '$src' ($(git -C "$push_top" rev-parse --short "$tip")), but scripts/pre-pr.sh can only verify the checked-out HEAD of $push_top: $(_describe_head "$push_top"). Push blocked." \
+        "Check the branch out first (git switch $src, or cd into the worktree that has it) and push it from there." \
+        "To bypass for one session: export SKIP_PRE_PR_GATE=1")
+      return 0
+    fi
+  done
+  return 0
+}
+
 if [ "${1:-}" = "run" ] && [ $# -eq 1 ]; then
   run_direct
   # run_direct always exits; nothing reaches here.
@@ -573,7 +723,10 @@ fi
 # verb-edge — `git push;echo done` and `(git push)` are caught.
 # Trailing-word-char exclusion preserves the `git pushd` false-positive
 # avoidance (next char `d` is a word char, no match).
-PUSH_REGEX='(^|[^a-zA-Z0-9_-])git[[:space:]]+push($|[^a-zA-Z0-9_-])|(^|[^a-zA-Z0-9_-])gh[[:space:]]+pr[[:space:]]+create($|[^a-zA-Z0-9_-])'
+# Global options may sit between `git` and `push` (`git -C <dir> push`,
+# `git -c k=v push`, `git --no-pager push`); without them in the pattern
+# those pushes were never gated at all.
+PUSH_REGEX='(^|[^a-zA-Z0-9_-])git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+--?[a-zA-Z][^[:space:]]*)*[[:space:]]+push($|[^a-zA-Z0-9_-])|(^|[^a-zA-Z0-9_-])gh[[:space:]]+pr[[:space:]]+create($|[^a-zA-Z0-9_-])'
 
 if ! echo "$COMMAND" | grep -qE "$PUSH_REGEX"; then
   exit 0
@@ -589,6 +742,19 @@ if [ -z "$REPO_ROOT" ]; then
 fi
 if [ -z "$REPO_ROOT" ]; then
   exit 0
+fi
+
+# Gate the tree being pushed, not merely the project directory (see
+# resolve_push_target). Runs before the script lookup so a retarget also
+# picks up the pushed worktree's own copy of scripts/pre-pr.sh.
+resolve_push_target "$COMMAND" "$REPO_ROOT"
+if [ -n "$PUSH_BLOCK" ]; then
+  printf '{"decision":"block","reason":%s}\n' "$(printf '%s' "$PUSH_BLOCK" | jq -Rs .)"
+  exit 0
+fi
+if [ "$PUSH_ROOT" != "$REPO_ROOT" ]; then
+  printf 'check-pre-pr: the push runs in %s; running its scripts/pre-pr.sh there instead of in %s\n' "$PUSH_ROOT" "$REPO_ROOT" >&2
+  REPO_ROOT="$PUSH_ROOT"
 fi
 
 SCRIPT="$REPO_ROOT/scripts/pre-pr.sh"
