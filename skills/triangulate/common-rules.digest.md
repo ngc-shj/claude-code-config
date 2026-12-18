@@ -28,7 +28,7 @@ Also extract a rule's Extended obligations section when the selected row points 
 | R2 | Constants hardcoded in multiple places | Major |
 | R3 | Incomplete pattern propagation | Critical if security-relevant, Major otherwise |
 | R4 | Event/notification dispatch gaps | Major |
-| R5 | Missing transaction wrapping, or a side effect decoupled from the write it depends on | Major |
+| R5 | Missing transaction wrapping, or a side effect decoupled from the write it depends on | Major; Critical when the decoupled effect is a security transition (revocation, containment, its audit record) that never runs or is rolled back |
 | R6 | Cascade delete orphans | Major |
 | R7 | E2E selector breakage + phantom-match traps | Major |
 | R8 | UI pattern inconsistency | Minor |

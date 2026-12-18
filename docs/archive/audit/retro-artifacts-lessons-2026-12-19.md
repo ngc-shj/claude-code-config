@@ -128,9 +128,12 @@ It covers:
 - integration order after a base merge
 
 The immutability clause got a detector, `hooks/check-migration-edit.sh [base-ref]`. It
-reports `M` and `D` entries under migration paths in `base...HEAD` with `--no-renames`, so a
-move shows up as a delete. It is wired into Phase 2 as a pre-step, allowed in
-`settings.json`, and tested by `tests/check-migration-edit.bats` (9 cases). The `R24
+reports `M`, `T` and `D` entries under migration paths in `base...HEAD` with `--no-renames`,
+so a move shows up as a delete. It reads the diff NUL-separated, so paths are matched
+verbatim, and it exits 1 on an invalid ref, a failing diff, or an invalid
+`EXTRA_MIGRATION_PATH_RE` rather than reporting clean. It is wired into Phase 2 as a
+pre-step, allowed in `settings.json`, and tested by `tests/check-migration-edit.bats` (16
+cases). The Phase 2 R24 manual check was widened to the rollout-window clauses, and the `R24
 no-inspector` line was removed from the baseline.
 
 **Disposition.** `Extends-R24`. Converged across P12 A2, P22 A3, P20 A4, P04 A1, P03 (extra),
@@ -209,7 +212,8 @@ hidden tab, an early timer, a delay over 2³¹−1 ms clamped to 1 ms.
   transition, rolled the safety transition back when it failed.
 
 **Fix.** R5 was renamed to cover side-effect coupling and extracted to `rule-details/R5.md`
-with shapes (a)–(d) and their tests.
+with shapes (a)–(d) and their tests. Its severity gained a Critical tier for a security
+transition (revocation, containment, its audit record) that never runs or is rolled back.
 
 **Disposition.** `Extends-R5`. Converged across P22 A1/A2, P13 A3 and P14 A2.
 
@@ -225,7 +229,8 @@ holders also used the production key prefix.
 **Root cause.** No rule required the lock sequence of each participating transaction to be
 written out. R5 and R51 cover the read/write interval, not ordering between writers.
 
-**Fix.** New **R58**:
+**Fix.** New **R58**. It fires on implicit locks too, so a diff that only adds an
+FK-checked write, an upsert, or a trigger cannot answer N/A:
 - write every writer's lock sequence, including implicit locks
 - one global order must hold
 - coordination keys are purpose-namespaced
@@ -362,7 +367,9 @@ change.
 **Test-suite housekeeping.** `tests/round-24-preflight.bats` pinned the live catalogue
 to the Round 24 arm commit ("the live catalogue has not drifted from the arm commit"). That
 assertion goes red on every fold by construction. Round 24 concluded, so the freeze test was
-removed. The preflight script keeps its own commit pin for re-running the round.
+removed. The other preflight tests read the arm commit through `git show`, so they keep
+passing; the preflight script itself cannot pass again once the round has run, and the
+round's README now says so.
 
 ## 18. Mechanical detectability
 
@@ -385,3 +392,17 @@ removed. The preflight script keeps its own commit pin for re-running the round.
   whether a gate's status reaches the verdict needs data-flow through the script. That is
   deferred, not implemented, because the false-positive rate on `if cmd; then` is the whole
   population.
+
+## 19. Self-review (triangulate Phase 3)
+
+Three experts reviewed the branch in one round; the log is
+`docs/archive/review/retro-2026-12-19-code-review.md`. All three converged on the new
+detector failing open: an invalid `EXTRA_MIGRATION_PATH_RE` made `grep` exit 2 on every
+path, which the loop read as "not a migration", and a C-quoted non-ASCII path or a `T`
+status went unreported. The testing expert found that a non-final `[[ ]]` cannot fail a bats
+test on bash 3.2, which left the Rails path alternative unguarded, and that the diff-failure
+exit was untested. The rule-text findings were R58 not firing on implicit-lock-only
+changes, the Phase 2 R24 manual check still mirroring the old trigger, R24's absolute
+"never edit" against its own documented exception, R5 lacking a Critical tier, and the
+convergence lead-in contradicting the new item 5. All were fixed in the same round, each
+detector change with a red-proved test.

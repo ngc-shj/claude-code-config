@@ -378,12 +378,19 @@ fi
 # them. Items read together in one operation must share one availability
 # window. A round-trip test run in the OWNING process passes on this defect.
 
-# MANUAL CHECK — Migration split (R24): if the diff introduces a required
-# (non-null without default) column/field on a table/type with existing
-# callers, verify the change is split into additive + backfill and
-# strict-constraint flip migrations, not combined into one, AND that a
-# test exercises the intermediate state (after step 1, before step 2) with
-# concurrent writers including at least one caller not yet updated.
+# MANUAL CHECK — Migration rollout safety (R24, rule-details/R24.md): if the
+# diff introduces a required (non-null without default) column/field on a
+# table/type with existing callers, verify the change is split into
+# additive + backfill and strict-constraint flip migrations, not combined
+# into one, AND that a test exercises the intermediate state (after step 1,
+# before step 2) with concurrent writers including at least one caller not
+# yet updated. For ANY schema change, also name the deploy order and walk
+# the previous release through the window: a backfill run before old
+# writers stop misses their rows, a constraint the old code needs is
+# dropped only in the contract step, and every writer of old rows under a
+# `NOT VALID` constraint is listed. After the last base merge, re-check the
+# apply order of the branch's migrations. The R24 pre-step below covers only
+# the applied-migration edit clause.
 
 ##### END MANUAL CHECKS #####
 ```

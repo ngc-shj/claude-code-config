@@ -130,7 +130,7 @@ between the arms — breaking the very `diff -rq` invariant the protocol registe
 and building arms that are not round 17's. **The construction is left matching
 round 17, and the risk is bounded by assertion instead**: the preflight fails if
 `skills/triangulate/common-rules.md` at HEAD is not byte-identical to `bc0f966`,
-or if any third file starts naming the repository path. Both pass today. If the
+or if any third file starts naming the repository path. Both passed while the round was open; the round has since concluded, and the live-catalogue freeze test was removed so later catalogue folds no longer trip it. If the
 catalogue is edited before the round runs, the preflight goes red and this
 decision gets taken again with the facts in front of it.
 

@@ -4,6 +4,10 @@
 # Diff-driven: an existing migration that the branch modifies or deletes is
 # a [Major]; a newly added migration and changes outside migration paths are
 # silent. One red fixture per check in the hook.
+#
+# bats on bash 3.2 does not fail a test on a non-final `[[ ]]` (errexit
+# ignores it there), so every `[[ ]]` that is not a test's last line carries
+# `|| false`.
 
 bats_require_minimum_version 1.5.0
 
@@ -11,6 +15,9 @@ REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 HOOK="$REPO_ROOT/hooks/check-migration-edit.sh"
 
 setup() {
+  # The developer's global config (core.quotePath, diff.renames,
+  # commit.gpgsign) must not decide what the hook sees.
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
   WORK="$(mktemp -d)"
   (cd "$WORK" && git init -q && git config user.email t@t && git config user.name t)
   mkdir -p "$WORK/prisma/migrations/0001_init" "$WORK/src"
@@ -58,7 +65,7 @@ commit_all() {
   commit_all "add migration"
   run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
   [ "$status" -eq 0 ]
-  [[ "$output" != *"[Major]"* ]]
+  [[ "$output" != *"[Major]"* ]] || false
   [[ "$output" == *"1 added"* ]]
 }
 
@@ -80,7 +87,7 @@ commit_all() {
   commit_all "edit both"
   run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[Major] db/migrate/20260101_a.rb"* ]]
+  [[ "$output" == *"[Major] db/migrate/20260101_a.rb"* ]] || false
   [[ "$output" == *"[Major] alembic/versions/abc_b.py"* ]]
 }
 
@@ -91,7 +98,8 @@ commit_all() {
   printf 's2\n' > "$WORK/sql/schema/001.sql"
   commit_all "edit custom"
   run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
-  [[ "$output" != *"[Major]"* ]]
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"[Major]"* ]] || false
   run bash -c "cd '$WORK' && EXTRA_MIGRATION_PATH_RE='^sql/schema/' bash '$HOOK' HEAD~1"
   [ "$status" -eq 0 ]
   [[ "$output" == *"[Major] sql/schema/001.sql"* ]]
@@ -107,4 +115,79 @@ commit_all() {
   run bash -c "cd '$WORK' && bash '$HOOK' --output=x"
   [ "$status" -eq 1 ]
   [[ "$output" == *"may not begin with '-'"* ]]
+}
+
+@test "R24: Flyway db/migration paths are recognised" {
+  mkdir -p "$WORK/src/main/resources/db/migration"
+  printf 'f\n' > "$WORK/src/main/resources/db/migration/V1__init.sql"
+  commit_all "seed flyway"
+  printf 'f2\n' > "$WORK/src/main/resources/db/migration/V1__init.sql"
+  commit_all "edit flyway"
+  run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[Major] src/main/resources/db/migration/V1__init.sql"* ]]
+}
+
+@test "R24: a migration replaced by a symlink (type change) fires Major" {
+  printf 'CREATE TABLE u (id int);\n' > "$WORK/prisma/migrations/other.sql"
+  commit_all "seed other"
+  rm "$WORK/prisma/migrations/0001_init/migration.sql"
+  ln -s ../other.sql "$WORK/prisma/migrations/0001_init/migration.sql"
+  commit_all "symlink migration"
+  run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[Major] prisma/migrations/0001_init/migration.sql — existing migration modified"* ]]
+}
+
+@test "R24: a non-ASCII migration path is matched under git's default quotePath" {
+  mkdir -p "$WORK/migrations"
+  printf 'n\n' > "$WORK/migrations/$(printf '\303\274')1.sql"
+  commit_all "seed non-ascii"
+  printf 'n2\n' > "$WORK/migrations/$(printf '\303\274')1.sql"
+  commit_all "edit non-ascii"
+  run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[Major] migrations/$(printf '\303\274')1.sql"* ]]
+}
+
+@test "R24: a migration path containing spaces is matched" {
+  mkdir -p "$WORK/db two/migrations"
+  printf 'p\n' > "$WORK/db two/migrations/0 1.sql"
+  commit_all "seed spaced"
+  printf 'p2\n' > "$WORK/db two/migrations/0 1.sql"
+  commit_all "edit spaced"
+  run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[Major] db two/migrations/0 1.sql"* ]]
+}
+
+@test "R24: base equal to HEAD reports clean with nothing added" {
+  run bash -c "cd '$WORK' && bash '$HOOK' HEAD"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"[Major]"* ]] || false
+  [[ "$output" == *"(no existing migration modified or deleted; 0 added)"* ]]
+}
+
+@test "R24: an invalid EXTRA_MIGRATION_PATH_RE exits 1 rather than matching nothing" {
+  printf 'BEGIN;\n' > "$WORK/prisma/migrations/0001_init/migration.sql"
+  commit_all "wrap migration"
+  run bash -c "cd '$WORK' && EXTRA_MIGRATION_PATH_RE='^sql/(' bash '$HOOK' HEAD~1"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not a valid extended regex"* ]] || false
+  [[ "$output" != *"no existing migration"* ]]
+}
+
+@test "R24: a base with no merge base exits 1 rather than reporting clean" {
+  local branch
+  branch=$(git -C "$WORK" symbolic-ref --short HEAD)
+  git -C "$WORK" checkout -q --orphan other
+  git -C "$WORK" rm -rqf .
+  printf 'o\n' > "$WORK/orphan.txt"
+  git -C "$WORK" add orphan.txt
+  git -C "$WORK" commit -qm orphan
+  git -C "$WORK" checkout -q "$branch"
+  run bash -c "cd '$WORK' && bash '$HOOK' other"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git diff against 'other' failed"* ]] || false
+  [[ "$output" != *"no existing migration"* ]]
 }
