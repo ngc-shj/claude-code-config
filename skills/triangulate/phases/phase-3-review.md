@@ -85,7 +85,7 @@ Launch the same three roles in parallel as the plan review.
 
 **Round 1 (incremental verification on top of Phase 2 self-R-check baseline):**
 
-Note: Phase 2 Step 2-5 already ran a focused R1-R57 (+ RS*/RT*) self-check. Round 1 here
+Note: Phase 2 Step 2-5 already ran a focused R1-R58 (+ RS*/RT*) self-check. Round 1 here
 is therefore incremental verification on top of that baseline — surface novel findings
 outside the Recurring Issue Checklist, cross-cutting issues, and any R-rule miss the
 self-check pass overlooked. Do NOT redo the rote R-check pass that Phase 2 already
@@ -95,7 +95,7 @@ for issues those outputs missed.
 ```
 You are a [role name].
 Review the code on the current branch from a [perspective] perspective.
-Phase 2 already ran a focused R1-R57 self-check; treat this round as incremental
+Phase 2 already ran a focused R1-R58 self-check; treat this round as incremental
 verification, surfacing novel issues and any R-rule miss the self-check overlooked.
 
 Scope: [In-scope items for this expert]
@@ -119,7 +119,7 @@ Ollama seed findings (your perspective only — verify each, do not re-report as
      Insert: "Seed unavailable or truncated — perform full-diff review. Read `git diff main...HEAD` directly for this perspective."
 
  (b) File ends with sentinel AND contains exactly `No findings` followed by the sentinel:
-     Insert: "Seed analyzer returned No findings for this perspective. Note: an empty seed means either (i) the diff is genuinely safe for this perspective, or (ii) the analyzer missed something. Do NOT assume safety from an empty seed — still perform your full R1-R57 Recurring Issue Check using targeted greps."
+     Insert: "Seed analyzer returned No findings for this perspective. Note: an empty seed means either (i) the diff is genuinely safe for this perspective, or (ii) the analyzer missed something. Do NOT assume safety from an empty seed — still perform your full R1-R58 Recurring Issue Check using targeted greps."
 
  (c) File ends with sentinel AND contains finding entries:
      Insert the finding entries verbatim (stripping only the trailing `## END-OF-ANALYSIS` line).
@@ -234,7 +234,7 @@ Requirements:
 - Classify each finding by severity using YOUR expert-specific criteria
 - For each finding, specify file name, line number, severity, problem, and recommended fix. Every recommended fix for a Critical/Major finding must satisfy the Remedy Floor (Common Rules) — extract that section once per review with `awk '/^### Remedy Floor/,/^### Anti-Deferral/' skills/triangulate/common-rules.md`; anchored row extraction never surfaces it
 - Indicate status from previous round (resolved, new, continuing)
-- **Fix-induced boundary-widening check (R43, all experts)**: for each fix in this round's diff, compare every security-boundary predicate it touches (delivery/broadcast scope, origin/frame/tenant gate, allowlist entry, permission/entitlement scope, input-acceptance predicate) against the PREVIOUS round's state — not only against main — and flag any widening, including reverts of an earlier round's tightening made to restore functionality. Evaluate per R43: widening that delivers credentials/secrets/privileged operations to added recipients is Critical. **Include handler-RESIDENCY changes in this diff, not only send-site predicates**: making a listener resident in more contexts (all frames/windows/processes rather than one) widens a broadcast's recipient set with no diff at any send site, so a send-site-only comparison reports no change. Review recipient scope as an axis distinct from sender authenticity — an authenticity gate proves where a message came FROM and bounds nothing about who receives it, and treating the two as one is how this widening gets cleared on review. A sibling path safely sharing the same broadcast is not precedent when its safety rests on a payload-carried allowlist each recipient self-verifies and the payload class under review admits no such per-recipient gate.
+- **Fix-induced boundary-widening check (R43, all experts)**: for each fix in this round's diff, compare every security-boundary predicate it touches (delivery/broadcast scope, origin/frame/tenant gate, allowlist entry, permission/entitlement scope, input-acceptance predicate) against the PREVIOUS round's state — not only against main — and flag any widening, including reverts of an earlier round's tightening made to restore functionality. Evaluate per R43: widening that delivers credentials/secrets/privileged operations to added recipients is Critical. **Include handler-RESIDENCY changes in this diff, not only send-site predicates**: making a listener resident in more contexts (all frames/windows/processes rather than one) widens a broadcast's recipient set with no diff at any send site, so a send-site-only comparison reports no change. Review recipient scope as an axis distinct from sender authenticity — an authenticity gate proves where a message came FROM and bounds nothing about who receives it, and treating the two as one is how this widening gets cleared on review. A sibling path safely sharing the same broadcast is not precedent when its safety rests on a payload-carried allowlist each recipient self-verifies and the payload class under review admits no such per-recipient gate. **A fix that touches no predicate can still widen** (R43 incidental-denial sub-clause): when a fix makes a previously failing path succeed, list what the old failure refused and name the deliberate control that refuses each now; when a fix removes a check as redundant, list the side effects between its position and the surviving check's.
 - If there are no findings, explicitly state "No findings"
 - After your findings and the Recurring Issue Check, append a machine-readable index of your findings as a fenced json code block: a JSON array with one element per finding — {"id": "F1", "severity": "Critical"|"Major"|"Minor", "title": "<short title>", "file": <"path" or null>, "line": <number or null>, "adjacent": <true|false>, "escalate": <true|false|null>} — or [] when you report "No findings". `file` is null when the finding has no concrete source-file target (typical for plan-prose findings). `escalate`: false = Critical finding assessed and not escalated (Security expert), true = escalation requested, null = not applicable (non-Critical finding, or non-Security expert). The prose finding remains authoritative; the index is a merge/tracking aid and must list exactly the findings your prose reports (no extras, no omissions).
 
@@ -315,21 +315,22 @@ Review round: [nth]
 ## Recurring Issue Check
 ### Functionality expert
 - R1: [status]
-- ... (R1-R57)
+- ... (R1-R58)
 
 ### Security expert
 - R1: [status]
-- ... (R1-R57)
+- ... (R1-R58)
 - RS1: [status]
 - RS2: [status]
 - RS3: [status]
 - RS4: [status]
 - RS5: [status]
 - RS6: [status]
+- RS7: [status]
 
 ### Testing expert
 - R1: [status]
-- ... (R1-R57)
+- ... (R1-R58)
 - RT1: [status]
 - RT2: [status]
 - RT3: [status]

@@ -41,7 +41,6 @@
 # Format: <rule-id><TAB>inspector|no-inspector   (# comments and blanks ignored)
 
 R19	no-inspector
-R24	no-inspector
 R27	no-inspector
 R30	inspector
 R31	no-inspector

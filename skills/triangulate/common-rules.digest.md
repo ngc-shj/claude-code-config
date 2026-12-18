@@ -28,7 +28,7 @@ Also extract a rule's Extended obligations section when the selected row points 
 | R2 | Constants hardcoded in multiple places | Major |
 | R3 | Incomplete pattern propagation | Critical if security-relevant, Major otherwise |
 | R4 | Event/notification dispatch gaps | Major |
-| R5 | Missing transaction wrapping | Major |
+| R5 | Missing transaction wrapping, or a side effect decoupled from the write it depends on | Major |
 | R6 | Cascade delete orphans | Major |
 | R7 | E2E selector breakage + phantom-match traps | Major |
 | R8 | UI pattern inconsistency | Minor |
@@ -47,7 +47,7 @@ Also extract a rule's Extended obligations section when the selected row points 
 | R21 | Subagent completion vs verification | Critical (silent regression risk) |
 | R22 | Perspective inversion for established helpers | Major |
 | R23 | Mid-stroke input mutation in UI controls | Major |
-| R24 | Single migration mixing additive + strict constraint | Major |
+| R24 | Migration rollout safety: additive+strict mix, mixed-version window, edited applied migration | Major |
 | R25 | Persist / hydrate symmetry + access scope | Major; Critical when the unreadable item is what a security control consults, so the excluded process skips the check rather than failing closed |
 | R26 | Disabled-state UI without visible cue | Minor |
 | R27 | Numeric range hardcoded in user-facing strings | Minor (Major when constant governs any security or privacy policy boundary) |
@@ -56,7 +56,7 @@ Also extract a rule's Extended obligations section when the selected row points 
 | R30 | Markdown autolink footguns in citations | Minor |
 | R31 | Destructive operations without explicit user confirmation | Major (a, b, d) / Critical (c, e, f, g, h, i) |
 | R32 | New long-running runtime artifact merged without real boot smoke test | Major |
-| R33 | CI configuration change applied to one config but not its duplicates | Major (Critical when the drifting gate is a security control) |
+| R33 | CI gate reach: change not propagated to duplicate configs, or trigger filter missing the gate's inputs | Major (Critical when the drifting or skipped gate is a security control) |
 | R34 | Pre-existing bug in adjacent file deferred without Anti-Deferral cost-justification | Major |
 | R35 | Production-deployed component merged without manual test plan | Major; Critical for unvalidated security-sensitive deployed behavior |
 | R36 | Suppression, or any markerless weakening, as substitute for fix | Major (Critical when the suppressed or out-edited warning is in a security category) |
@@ -81,12 +81,14 @@ Also extract a rule's Extended obligations section when the selected row points 
 | R55 | In-band sentinel colliding with a legitimate value of its own domain | Major; Critical when a branch on the sentinel disables a security control on the path where the sentinel is the legitimate value (a first run, a reset, an empty corpus) |
 | R56 | Progress-marker heal direction | Major; Critical when the forward heal drops items that no other system retains, or when the widened candidate set of a backward heal crosses a trust or egress boundary |
 | R57 | Ordering or cursor key without a total order | Major; Critical when the skipped rows are an audit, evidence, or reconciliation feed whose consumer treats a page boundary as completeness, or when the new key's write surface is caller-nameable |
+| R58 | Lock acquisition order not derived across concurrent writers | Major; Critical when the deadlock or lock-timeout victim is a security writer (revocation, departure, containment) whose caller tolerates its failure |
 | RS1 | Timing-safe comparison | Critical |
 | RS2 | Rate limiter on new routes | Major |
 | RS3 | Input validation at boundaries | Major; Critical when an unvalidated off-type value can reach a query operator, a credential comparison, an object-merge/assign sink, or a template / HTML-interpolation sink |
 | RS4 | Personal-identifying data in committed artifacts | Critical for secrets or exploitable identity data; Major otherwise |
 | RS5 | Untrusted externally-supplied security parameter without floor/whitelist | Major (Critical when no transport pinning/TOFU mitigates the MITM vector) |
 | RS6 | Incomplete sanitization — escape-character ordering | Major (Critical when the unsanitized output crosses into an interpolation/injection sink — SQL, shell, HTML attribute, template) |
+| RS7 | Secret carried through an observable channel | Major; Critical when the sink is readable by another principal or outlives the process |
 | RT1 | Mock-reality divergence | Critical when the divergence hides a security or correctness control; Major otherwise |
 | RT2 | Testability verification | — (reject finding if untestable) |
 | RT3 | Shared constant in tests | Major |

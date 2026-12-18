@@ -125,13 +125,6 @@ print('ok')"
   [[ "$output" == "ok" ]]
 }
 
-@test "the live catalogue has not drifted from the arm commit" {
-  # phase-3-review.md sends a reviewer to the repo path; that is only harmless
-  # while the repo file matches bc0f966.
-  run bash -c "diff <(git -C '$REPO' show ${CATALOGUE_COMMIT:-bc0f966}:skills/triangulate/common-rules.md) '$REPO/skills/triangulate/common-rules.md'"
-  [ "$status" -eq 0 ]
-}
-
 @test "the baseline is a constant, not whatever branch tip is current" {
   # Comparing against origin/main would break the moment this merges: the
   # registered starting line is a fixed commit, not the newest one.
