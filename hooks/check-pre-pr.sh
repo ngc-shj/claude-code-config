@@ -1056,7 +1056,9 @@ _push_sources() {
     fi
     if [ "$opts_done" -eq 0 ]; then
       case "$a" in
-        --) opts_done=1; continue ;;
+        # --end-of-options is a parse-options builtin, not in the table,
+        # and never abbreviated.
+        --|--end-of-options) opts_done=1; continue ;;
         --*)
           # Negatable, last one wins. A word git refuses stops the push.
           _push_long_opt "$a" || continue

@@ -2313,7 +2313,7 @@ git push origin other"
 @test "push target: every negated abbreviation re-enables the source check" {
   push_target_setup
   local n
-  for n in --no-dry-run --no-dry-ru --no-dry-r --no-dry --no-dr; do
+  for n in --no-dry-run --no-dry-ru --no-dry-r --no-dry- --no-dry --no-dr; do
     rm -f "$RAN_IN"
     run run_hook Bash "git push -n $n origin other"
     assert_blocked_not_run || { echo "not blocked: $n"; return 1; }
@@ -2332,6 +2332,7 @@ git push origin other"
     rm -f "$RAN_IN"
     run run_hook Bash "git push $s origin other"
     [[ "$output" != *'"decision"'* ]] || { echo "blocked: $s"; return 1; }
+    [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ] || { echo "not run: $s"; return 1; }
   done
 }
 
@@ -2342,6 +2343,7 @@ git push origin other"
     rm -f "$RAN_IN"
     run run_hook Bash "$c"
     [[ "$output" != *'"decision"'* ]] || { echo "blocked: $c"; return 1; }
+    [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ] || { echo "not run: $c"; return 1; }
   done
 }
 
@@ -2423,7 +2425,7 @@ fake_script() {
   assert_blocked_not_run
 }
 
-@test "push target: a value option's abbreviation takes the next word, so a dry-run or delete there is a value" {
+@test "push target: a value option's abbreviation takes its value, so a dry-run or delete there is a value" {
   push_target_setup
   local c
   for c in "git push --rep -n origin other" \
@@ -2432,8 +2434,7 @@ fake_script() {
            "git push --ex -n origin other" \
            "git push --recurse-sub -n origin other" \
            "git push -fo -n origin other" \
-           "git push -o-n origin other" \
-           "git push -n --no-dry- origin other"; do
+           "git push -o-n origin other"; do
     rm -f "$RAN_IN"
     run run_hook Bash "$c"
     assert_blocked_not_run || { echo "not blocked: $c"; return 1; }
@@ -2458,6 +2459,7 @@ fake_script() {
     rm -f "$RAN_IN"
     run run_hook Bash "$c"
     [[ "$output" != *'"decision"'* ]] || { echo "blocked: $c"; return 1; }
+    [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ] || { echo "not run: $c"; return 1; }
   done
 }
 
@@ -2479,8 +2481,44 @@ fake_script() {
     rm -f "$RAN_IN"
     run run_hook Bash "git push -n $o origin other"
     [[ "$output" != *'"decision"'* ]] || { echo "blocked: $o"; return 1; }
+    [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ] || { echo "not run: $o"; return 1; }
     rm -f "$RAN_IN"
     run run_hook Bash "git push $o origin other"
     assert_blocked_not_run || { echo "not blocked: $o"; return 1; }
+  done
+}
+
+# --- round 6 ---
+
+@test "push target: every short flag before -o leaves -o its value" {
+  push_target_setup
+  local c
+  for c in -uo -vo -qo -4o -6o -fo; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "git push $c -n origin other"
+    assert_blocked_not_run || { echo "not blocked: $c -n"; return 1; }
+  done
+  rm -f "$RAN_IN"
+  run run_hook Bash "git push -on origin other"
+  assert_blocked_not_run
+}
+
+@test "push target: --no-all is not a push of every branch" {
+  push_target_setup
+  run run_hook Bash "git push --no-all origin $CUR"
+  [[ "$output" != *"sends every local branch"* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
+}
+
+@test "push target: words after --end-of-options are not options" {
+  push_target_setup
+  local c
+  for c in "git push --end-of-options -d other:refs/heads/x" \
+           "git push --end-of-options -n other:refs/heads/x" \
+           "git -c remote.-n.url=../bare push --end-of-options -n other:refs/heads/x" \
+           "git push --end-of-options -o origin other"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    assert_blocked_not_run || { echo "not blocked: $c"; return 1; }
   done
 }
