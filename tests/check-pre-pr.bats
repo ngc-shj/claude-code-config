@@ -27,6 +27,10 @@ setup() {
   # the default-off contract itself is covered by T20/T21, which unset or
   # override this.
   export PRE_PR_CACHE_TTL=3600
+  # The hook's cds and the replay's CDPATH rule must not depend on the
+  # developer's shell, nor its git on their global config (signing, hooks).
+  unset CDPATH
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 }
 
 teardown() {
@@ -1261,6 +1265,9 @@ push_target_setup() {
   git commit -q -m other
   git tag vold
   git switch -q "$CUR"
+  # A remote-tracking HEAD makes the repository argument 'origin' resolve to a
+  # commit, so a parser that took it for a source would refuse the push.
+  git update-ref refs/remotes/origin/HEAD other
   PT="$TMPREPO/../ptwt-$(basename "$TMPREPO")"
   export RAN_IN="$PT-ran-in"
   rm -f "$RAN_IN"
@@ -1295,10 +1302,12 @@ run_hook_cwd() {
   printf '%s' "$input" | bash "$SCRIPT"
 }
 
+# Each check returns explicitly: callers use it in a || context, where errexit
+# would not fail the test on a bare [ ].
 assert_blocked_not_run() {
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || return 1
   [[ "$output" == *'"decision":"block"'* ]] || return 1
-  [ ! -e "$RAN_IN" ]
+  [ ! -e "$RAN_IN" ] || return 1
 }
 
 # --- deny: a source revision that is not the pushing tree's HEAD ---
@@ -1483,7 +1492,7 @@ git push origin HEAD"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   [ "$(sort "$RAN_IN")" = "$(ran_set "$TMPREPO" "$wt")" ]
-  [[ "$stderr" == *"gating the pushed tree(s): $(cd "$TMPREPO" && pwd -P) $wt"* ]] || return 1
+  [[ "$stderr" == *"gating the pushed tree(s): $wt $(cd "$TMPREPO" && pwd -P)"* ]] || return 1
 }
 
 @test "push target: 'git -C <worktree> push' runs the script in that worktree" {
@@ -1703,6 +1712,7 @@ git push origin HEAD"
            "env git push origin other" "/usr/bin/git push origin other" \
            "nice -n 5 git push origin other" "timeout 60 git push origin other" \
            "if true; then git push origin other; fi"; do
+    rm -f "$RAN_IN"
     run run_hook Bash "$c"
     assert_blocked_not_run || { echo "not blocked: $c"; return 1; }
   done
@@ -1721,13 +1731,15 @@ git push origin other"
   push_target_setup
   local wt
   wt=$(pt_worktree wt other)
-  # bash ends this body only at the unindented EOF, so the cd is body text.
+  # bash ends this body only at the unindented EOF, so the cd is body text
+  # and the push runs in the project dir alone.
   run run_hook Bash "cat <<EOF
 	EOF
 cd $wt
 EOF
-git push origin other"
-  assert_blocked_not_run
+git push origin HEAD"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
 }
 
 @test "push target: the matching refspec ':' and --branches -> block" {
@@ -1784,14 +1796,17 @@ git push origin other"
 
 @test "push target: cd .. from a symlinked cwd is resolved logically, as bash does" {
   push_target_setup
-  local wt
+  local wt wt3
   wt=$(pt_worktree wt other)
-  ln -s "$wt/scripts" "$TMPREPO/lnk"
-  # Logically .. is the project dir (on $CUR), so 'other' is not its HEAD;
-  # physically it would be $wt, where it is.
-  run run_hook_cwd "cd .. && git push origin other" "$TMPREPO/lnk"
-  [[ "$output" == *'"decision":"block"'* ]] || return 1
-  [[ "$output" == *"sends 'other'"* ]] || return 1
+  git branch third other
+  wt3=$(pt_worktree wt3 third)
+  ln -s "$wt/scripts" "$wt3/lnk"
+  # The start dir is $wt3/lnk, physically inside $wt, so $wt is the start
+  # tree. Logically .. is $wt3, which is gated too; physically it would be
+  # $wt again.
+  run run_hook_cwd "cd .. && git push origin HEAD" "$wt3/lnk"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort "$RAN_IN")" = "$(ran_set "$TMPREPO" "$wt" "$wt3")" ]
 }
 
 @test "push target: gh pr create follows the cd before it" {
@@ -1970,9 +1985,10 @@ subdir_project_setup() {
   local wt
   wt=$(pt_worktree wt other)
   # bash runs a command named "cd<US><path>", which does not exist, so the
-  # push runs in the project dir, where other is not HEAD.
-  run run_hook Bash "cd"$'\x1f'"$wt ; git push origin other"
-  assert_blocked_not_run
+  # push runs in the project dir alone.
+  run run_hook Bash "cd"$'\x1f'"$wt ; git push origin HEAD"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
 }
 
 @test "push target: cd -P resolves .. physically" {
@@ -1999,4 +2015,198 @@ subdir_project_setup() {
   run run_hook Bash "cd $PT-new && cd sub && git push"
   assert_blocked_not_run
   [[ "$output" == *"does not exist when the command starts"* ]] || return 1
+}
+
+# --- round 3 ---
+
+@test "push target: an inherited CDPATH with '.' still gates the start tree and its worktree" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  rm -f "$RAN_IN"
+  CDPATH=. run run_hook_cwd "git push origin other" "$wt"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort "$RAN_IN")" = "$(ran_set "$TMPREPO" "$wt")" ] || return 1
+  rm -f "$RAN_IN"
+  CDPATH=.:/nonexistent-pt run run_hook Bash "cd $wt && git push origin other"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort "$RAN_IN")" = "$(ran_set "$TMPREPO" "$wt")" ]
+}
+
+@test "push target: quoting, heredocs, comments, subshells, tabs and case arms do not hide a later push" {
+  push_target_setup
+  local c
+  local -a cmds=(
+    "git commit -m \"say \\\"hi\\\"\" && git push origin other"
+    "cat > notes <<'EOF'
+x
+EOF
+git push origin other"
+    "cat > notes <<\"EOF\"
+x
+EOF
+git push origin other"
+    "echo a#b && git push origin other"
+    "(export GIT_DIR=/x) ; git push origin other"
+    "git	push	origin	other"
+    "case a in a) true ;; esac ; git push origin other"
+  )
+  for c in "${cmds[@]}"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    assert_blocked_not_run || { echo "not blocked: $c"; return 1; }
+  done
+}
+
+@test "push target: every reserved word and wrapper the replay sees through still finds the push" {
+  push_target_setup
+  local c
+  local -a cmds=(
+    "! git push origin other"
+    "time git push origin other"
+    "exec git push origin other"
+    "{ git push origin other; }"
+    "for x in 1; do git push origin other; done"
+    "if false; then :; else git push origin other; fi"
+    "if false; then :; elif git push origin other; then :; fi"
+    "while git push origin other; do break; done"
+    "until git push origin other; do break; done"
+    "builtin command git push origin other"
+    "sudo -n git push origin other"
+    "caffeinate git push origin other"
+    "/usr/bin/env git push origin other"
+    "stdbuf -o0 git push origin other"
+    "chronic git push origin other"
+    "flock /tmp/pt-lock git push origin other"
+    "ionice -c3 git push origin other"
+    "/usr/bin/nice git push origin other"
+    "/usr/bin/timeout 60 git push origin other"
+    "/opt/homebrew/bin/gh pr create -H other"
+  )
+  for c in "${cmds[@]}"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    assert_blocked_not_run || { echo "not blocked: $c"; return 1; }
+  done
+}
+
+@test "push target: a start directory the hook cannot use falls back to its own cwd" {
+  push_target_setup
+  local d
+  for d in /nonexistent-pt rel/dir; do
+    rm -f "$RAN_IN"
+    run run_hook_cwd "git push origin other" "$d"
+    assert_blocked_not_run || { echo "not blocked from: $d"; return 1; }
+  done
+}
+
+@test "push target: forms that send nothing, or that the replay follows, are not refused" {
+  push_target_setup
+  local wt c
+  wt=$(pt_worktree wt other)
+  local -a cmds=(
+    "cd $wt 2>/dev/null && git push origin other"
+    "sleep 0 & cd $wt && git push origin other"
+    "builtin cd $wt && git push origin other"
+  )
+  for c in "${cmds[@]}"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    [[ "$output" != *'"decision"'* ]] || { echo "blocked: $c"; return 1; }
+    [ "$(sort "$RAN_IN")" = "$(ran_set "$TMPREPO" "$wt")" ] || { echo "trees: $c"; return 1; }
+  done
+}
+
+@test "push target: a deletion or a dry run is not refused for its source" {
+  push_target_setup
+  local c
+  for c in "git push -d origin other" "git push -n origin other" \
+           "git push --dry-run origin other" "gh pr create -t -Hother"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    [[ "$output" != *'"decision"'* ]] || { echo "blocked: $c"; return 1; }
+    [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ] || { echo "trees: $c"; return 1; }
+  done
+}
+
+@test "push target: a git environment the command changes leaves the push unjudged, not refused" {
+  push_target_setup
+  local c
+  for c in "declare -x GIT_DIR=/x; git push origin other" \
+           "GIT_NAMESPACE=x git push origin other" \
+           "GIT_CONFIG_GLOBAL=/dev/null git push origin other" \
+           "GIT_WORK_TREE=/x git push origin other" \
+           "eval true && git push origin other" \
+           "git --work-tree=/x push origin other"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    [[ "$output" != *'"decision"'* ]] || { echo "blocked: $c"; return 1; }
+    [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ] || { echo "trees: $c"; return 1; }
+  done
+}
+
+@test "push target: a source checked out in another worktree is gated there instead of refused" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  run run_hook Bash "git push origin other"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort "$RAN_IN")" = "$(ran_set "$TMPREPO" "$wt")" ]
+}
+
+@test "push target: a source no worktree has checked out names its sha, the HEAD and the bypass" {
+  push_target_setup
+  local sha
+  sha=$(git rev-parse --short other)
+  run run_hook Bash "git push origin other"
+  assert_blocked_not_run
+  [[ "$output" == *"$sha"* ]] || return 1
+  [[ "$output" == *"($CUR)"* ]] || return 1
+  [[ "$output" == *"SKIP_PRE_PR_GATE=1"* ]] || return 1
+}
+
+@test "push target: the project directory runs last and is named as the safety net when it fails" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  # The project's copy fails; the worktree's (on 'other') passes.
+  write_script '#!/bin/bash' \
+    'printf "%s|%s\n" "$(pwd -P)" "$(cd "$(dirname "$0")/.." && pwd -P)" >> "$RAN_IN"' \
+    'exit 1'
+  run run_hook Bash "cd $wt && git push origin other"
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
+  [[ "$output" == *"the project directory is always gated too"* ]] || return 1
+  [ "$(head -n 1 "$RAN_IN")" = "$(ran_line "$wt")" ] || return 1
+  [ "$(tail -n 1 "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
+}
+
+@test "push target: run mode honours SKIP_PRE_PR_GATE" {
+  push_target_setup
+  write_script '#!/bin/bash' 'echo ran >> "$RAN_IN"' 'exit 1'
+  SKIP_PRE_PR_GATE=1 run bash "$SCRIPT" run
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"SKIP_PRE_PR_GATE=1"* ]] || return 1
+  [ ! -e "$RAN_IN" ]
+}
+
+@test "push target: a project-only push prints no gating breadcrumb" {
+  push_target_setup
+  run --separate-stderr run_hook Bash "git push origin HEAD"
+  [ "$status" -eq 0 ] || return 1
+  [[ "$stderr" != *"gating the pushed tree"* ]]
+}
+
+@test "push target: a worktree's pass is cached in its own git dir" {
+  push_target_setup
+  export PRE_PR_CACHE_TTL=3600
+  local wt
+  wt=$(pt_worktree wt other)
+  run run_hook_cwd "git push origin HEAD" "$wt"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ -e "$(git -C "$wt" rev-parse --absolute-git-dir)/claude-pre-pr-pass" ] || return 1
+  rm -f "$RAN_IN"
+  run run_hook_cwd "git push origin HEAD" "$wt"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  # Both cached now: neither ran again.
+  [ ! -e "$RAN_IN" ]
 }

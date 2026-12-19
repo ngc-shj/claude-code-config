@@ -109,6 +109,13 @@
 
 set -euo pipefail
 
+# An inherited CDPATH makes every relative `cd` below search it, and with a `.`
+# entry print the directory it lands in, which corrupts the paths captured by
+# $(...). The hook's own cds must be plain. The replay still needs to know the
+# value the command's shell will search, so keep it for that.
+INHERITED_CDPATH="${CDPATH:-}"
+unset CDPATH
+
 # --- shared: fingerprint + cache (used by both hook mode and `run` mode) ---
 
 # _cache_max_file_bytes -> stdout: per-file size cap for fingerprint
@@ -573,6 +580,12 @@ run_direct() {
 # When $CLAUDE_PROJECT_DIR is a subdirectory of its repository, every tree is
 # gated at that same subdirectory.
 #
+# Trees are gated one after another, the project directory last, so a push
+# that adds trees costs one pre-pr.sh run per tree (the opt-in pass cache
+# skips an unchanged one); the hook's timeout must allow for that. Run mode
+# (`check-pre-pr.sh run`) has no command to read: it gates the tree it is run
+# in alone.
+#
 # Not covered (unchanged from the project-directory-only gate): what a push
 # with no refspec sends under push.default=matching or a configured
 # remote.<name>.push, tags sent by --tags/--follow-tags, sources spelled with
@@ -937,7 +950,7 @@ _replay_element() {
           if [ "$cmd" = pushd ]; then REPLAY_CWD=""; return 0; fi
           dir="$HOME" ;;
       esac
-      if [ -n "${CDPATH:-}" ]; then
+      if [ -n "$INHERITED_CDPATH" ]; then
         case "$dir" in /*|./*|../*|.|..|"~"*) ;; *) REPLAY_CWD=""; return 0 ;; esac
       fi
       if _chdir "$REPLAY_CWD" "$dir" "$mode"; then
@@ -989,7 +1002,7 @@ _push_sources() {
   shift
   SRCS=()
   SRC_BLOCK=""
-  local a positional=0 skip_next=0 want=0 deleting=0 opts_done=0
+  local a positional=0 skip_next=0 want=0 sends_nothing=0 opts_done=0
   local -a refs=()
   for a in "$@"; do
     if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
@@ -1006,7 +1019,7 @@ _push_sources() {
     if [ "$opts_done" -eq 0 ]; then
       case "$a" in
         --) opts_done=1; continue ;;
-        --delete|-d) deleting=1; continue ;;
+        --delete|-d|--dry-run|-n) sends_nothing=1; continue ;;
         --all|--mirror|--branches)
           SRC_BLOCK="this push sends every local branch ($a), and scripts/pre-pr.sh can only verify the checked-out HEAD"
           return 0 ;;
@@ -1018,8 +1031,9 @@ _push_sources() {
     # First positional is the repository; the rest are refspecs.
     [ "$positional" -gt 1 ] && refs+=("$a")
   done
-  # git reads options anywhere before --, so a --delete may follow the refspecs.
-  [ "$deleting" -eq 0 ] || return 0
+  # git reads options anywhere before --, so a --delete may follow the
+  # refspecs. A deletion or a dry run sends no source revision.
+  [ "$sends_nothing" -eq 0 ] || return 0
   for a in "${refs[@]+"${refs[@]}"}"; do
     case "$a" in
       :|+:)
@@ -1107,7 +1121,7 @@ resolve_push_target() {
   _end_elem
   _end_pipeline
 
-  local r head src tip label
+  local r head src tip label other
   local -a args
   for ((r = 0; r < ${#REC_VERB[@]}; r++)); do
     case "${REC_DIR[r]}" in
@@ -1147,6 +1161,10 @@ resolve_push_target() {
         tip=$(git -C "$top" rev-parse -q --verify "${src}^{commit}" 2>/dev/null) || continue
       fi
       [ "$tip" = "$head" ] && continue
+      if other=$(_worktree_at_commit "$top" "$tip"); then
+        _add_tree "$other$prefix"
+        continue
+      fi
       label="${src#refs/heads/}"
       if git -C "$top" show-ref -q --verify "refs/heads/$label" 2>/dev/null; then
         label="git switch $label"
@@ -1155,12 +1173,29 @@ resolve_push_target() {
       fi
       PUSH_BLOCK=$(printf '%s\n%s\n%s' \
         "check-pre-pr: this push sends '$src' ($(git -C "$top" rev-parse --short "$tip")), but scripts/pre-pr.sh can only verify the checked-out HEAD of $top: $(_describe_head "$top"). Push blocked." \
-        "Check it out first ($label, or cd into the worktree that has it) and push it from there." \
-        "To bypass for one session: export SKIP_PRE_PR_GATE=1")
+        "Check it out first ($label) and push it from there in a separate command, or export SKIP_PRE_PR_GATE=1." \
+        "(A source checked out in another worktree of this repository is gated in that worktree instead.)")
       return 0
     done
   done
   return 0
+}
+
+# _worktree_at_commit <dir> <sha> -> stdout: the physical toplevel of a
+# worktree of <dir>'s repository whose HEAD is <sha>, or fail.
+_worktree_at_commit() {
+  local line wt="" sha
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*) wt="${line#worktree }" ;;
+      "HEAD "*)
+        sha="${line#HEAD }"
+        if [ "$sha" = "$2" ] && [ -d "$wt" ]; then
+          (cd "$wt" 2>/dev/null && pwd -P) && return 0
+        fi ;;
+    esac
+  done < <(git -C "$1" worktree list --porcelain 2>/dev/null)
+  return 1
 }
 
 # _add_tree <dir>: append to PUSH_TREES unless already present.
@@ -1270,7 +1305,15 @@ for TREE in "${PUSH_TREES[@]}"; do
 done
 [ "${#GATE_TREES[@]}" -gt 0 ] || exit 0
 
-if [ "${#GATE_TREES[@]}" -gt 1 ] || [ "${GATE_TREES[0]}" != "$(cd "$REPO_ROOT" 2>/dev/null && pwd -P || printf '%s' "$REPO_ROOT")" ]; then
+# The project directory is gated as a safety net whatever the command pushes
+# (see resolve_push_target). Run it last, so a failure in a tree the command
+# does push is reported first, and name it as the safety net when it fails.
+PROJECT_TREE=$(cd "$REPO_ROOT" 2>/dev/null && pwd -P || printf '%s' "$REPO_ROOT")
+if [ "${#GATE_TREES[@]}" -gt 1 ] && [ "${GATE_TREES[0]}" = "$PROJECT_TREE" ]; then
+  GATE_TREES=("${GATE_TREES[@]:1}" "$PROJECT_TREE")
+fi
+
+if [ "${#GATE_TREES[@]}" -gt 1 ] || [ "${GATE_TREES[0]}" != "$PROJECT_TREE" ]; then
   printf 'check-pre-pr: gating the pushed tree(s): %s\n' "${GATE_TREES[*]}" >&2
 fi
 
@@ -1319,7 +1362,13 @@ for TREE in "${GATE_TREES[@]}"; do
     TAIL=$(cat "$OUTPUT_FILE")
   fi
   WHERE=""
-  [ "${#GATE_TREES[@]}" -gt 1 ] && WHERE=" (in $TREE)"
+  if [ "${#GATE_TREES[@]}" -gt 1 ]; then
+    if [ "$TREE" = "$PROJECT_TREE" ]; then
+      WHERE=" (in the project directory $TREE: the other tree(s) passed, but the project directory is always gated too, since the hook cannot prove from the command text that it is not what gets pushed)"
+    else
+      WHERE=" (in $TREE)"
+    fi
+  fi
   REASON=$(printf 'scripts/pre-pr.sh failed (exit non-zero)%s — push/PR blocked.\nFix the failures below and retry. To bypass for one session: export SKIP_PRE_PR_GATE=1\n%s\n--- pre-pr.sh output ---\n%s' "$WHERE" "$TRUNC_NOTE" "$TAIL")
   block "$REASON"
 done
