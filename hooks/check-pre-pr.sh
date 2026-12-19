@@ -569,7 +569,8 @@ run_direct() {
 # push and PR-create segment whose directory it can follow. Each one adds:
 #   - the tree it runs in, which is gated too;
 #   - every source revision it sends, resolved by git: one that is not that
-#     tree's HEAD is refused, since no checked-out tree holds it.
+#     tree's HEAD is gated in the live worktree of the repository that has it
+#     at HEAD, and refused when none does.
 # A directory spelled with an expansion, or a git environment the command
 # changes (GIT_DIR=, export GIT_*, --git-dir), makes the segments it affects
 # unfollowable: they add nothing. A push after a cd/-C to a literal path that
@@ -1002,7 +1003,7 @@ _push_sources() {
   shift
   SRCS=()
   SRC_BLOCK=""
-  local a positional=0 skip_next=0 want=0 sends_nothing=0 opts_done=0
+  local a positional=0 skip_next=0 want=0 dry=0 del=0 opts_done=0
   local -a refs=()
   for a in "$@"; do
     if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
@@ -1019,7 +1020,12 @@ _push_sources() {
     if [ "$opts_done" -eq 0 ]; then
       case "$a" in
         --) opts_done=1; continue ;;
-        --delete|-d|--dry-run|-n) sends_nothing=1; continue ;;
+        # Negatable, last one wins, unique abbreviations accepted. A short
+        # cluster (-nf) is not read: its sources stay judged.
+        -n|--dry-run|--dry-ru|--dry-r|--dry|--dr) dry=1; continue ;;
+        --no-dry-run|--no-dry-ru|--no-dry-r|--no-dry|--no-dr) dry=0; continue ;;
+        -d|--delete|--delet|--dele|--del|--de) del=1; continue ;;
+        --no-delete|--no-delet|--no-dele|--no-del|--no-de) del=0; continue ;;
         --all|--mirror|--branches)
           SRC_BLOCK="this push sends every local branch ($a), and scripts/pre-pr.sh can only verify the checked-out HEAD"
           return 0 ;;
@@ -1033,7 +1039,7 @@ _push_sources() {
   done
   # git reads options anywhere before --, so a --delete may follow the
   # refspecs. A deletion or a dry run sends no source revision.
-  [ "$sends_nothing" -eq 0 ] || return 0
+  [ "$dry" -eq 0 ] && [ "$del" -eq 0 ] || return 0
   for a in "${refs[@]+"${refs[@]}"}"; do
     case "$a" in
       :|+:)
@@ -1048,12 +1054,14 @@ _push_sources() {
 
 # resolve_push_target <command> <repo_root> <start_cwd>
 # Sets PUSH_TREES (directories to gate: the project directory, the start
-# tree's, then every tree a followed segment runs in) and PUSH_BLOCK
-# (non-empty: refuse with this reason).
+# tree's, then every tree a followed segment runs in or sends a source from),
+# PROJECT_PUSHED (1: a followed segment runs in or sends from the project
+# directory) and PUSH_BLOCK (non-empty: refuse with this reason).
 resolve_push_target() {
   local command="$1" repo_root="$2" start="$3"
   PUSH_TREES=()
   PUSH_BLOCK=""
+  PROJECT_PUSHED=0
   REC_VERB=()
   REC_DIR=()
   REC_ARGS=()
@@ -1134,6 +1142,7 @@ resolve_push_target() {
     # Another repository, or not a repository: not ours to judge.
     top=$(_same_repo_toplevel "${REC_DIR[r]}" "$root_p") || continue
     _add_tree "$top$prefix"
+    [ "$top$prefix" = "$root_p" ] && PROJECT_PUSHED=1
     head=$(git -C "$top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || head=""
     args=()
     if [ -n "${REC_ARGS[r]}" ]; then
@@ -1163,6 +1172,7 @@ resolve_push_target() {
       [ "$tip" = "$head" ] && continue
       if other=$(_worktree_at_commit "$top" "$tip"); then
         _add_tree "$other$prefix"
+        [ "$other$prefix" = "$root_p" ] && PROJECT_PUSHED=1
         continue
       fi
       label="${src#refs/heads/}"
@@ -1181,20 +1191,35 @@ resolve_push_target() {
   return 0
 }
 
-# _worktree_at_commit <dir> <sha> -> stdout: the physical toplevel of a
+# _worktree_at_commit <dir> <sha> -> stdout: the physical toplevel of a live
 # worktree of <dir>'s repository whose HEAD is <sha>, or fail.
+# The list is read NUL-separated (a path may hold a newline, even one spelling
+# a forged "HEAD <sha>" field), entries git marks prunable (their directory
+# was removed) or bare are skipped, and the candidate must itself be a
+# worktree of this repository, at its own toplevel, with <sha> at HEAD: a
+# directory recreated at a stale entry's path is not one.
 _worktree_at_commit() {
-  local line wt="" sha
-  while IFS= read -r line; do
-    case "$line" in
-      "worktree "*) wt="${line#worktree }" ;;
-      "HEAD "*)
-        sha="${line#HEAD }"
-        if [ "$sha" = "$2" ] && [ -d "$wt" ]; then
-          (cd "$wt" 2>/dev/null && pwd -P) && return 0
-        fi ;;
+  local f wt="" sha="" skip=0 phys top
+  local -a cands=()
+  while IFS= read -r -d '' f; do
+    case "$f" in
+      "worktree "*) wt="${f#worktree }"; sha=""; skip=0 ;;
+      "HEAD "*) sha="${f#HEAD }" ;;
+      bare|prunable|"prunable "*) skip=1 ;;
+      "")
+        [ "$skip" -eq 0 ] && [ -n "$wt" ] && [ "$sha" = "$2" ] && cands+=("$wt")
+        wt="" ;;
     esac
-  done < <(git -C "$1" worktree list --porcelain 2>/dev/null)
+  done < <(git -C "$1" worktree list --porcelain -z 2>/dev/null)
+  [ "$skip" -eq 0 ] && [ -n "$wt" ] && [ "$sha" = "$2" ] && cands+=("$wt")
+  for wt in "${cands[@]+"${cands[@]}"}"; do
+    phys=$(cd "$wt" 2>/dev/null && pwd -P) || continue
+    top=$(_same_repo_toplevel "$phys" "$1") || continue
+    [ "$(cd "$top" 2>/dev/null && pwd -P)" = "$phys" ] || continue
+    [ "$(git -C "$phys" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$2" ] || continue
+    printf '%s' "$phys"
+    return 0
+  done
   return 1
 }
 
@@ -1363,7 +1388,7 @@ for TREE in "${GATE_TREES[@]}"; do
   fi
   WHERE=""
   if [ "${#GATE_TREES[@]}" -gt 1 ]; then
-    if [ "$TREE" = "$PROJECT_TREE" ]; then
+    if [ "$TREE" = "$PROJECT_TREE" ] && [ "$PROJECT_PUSHED" -eq 0 ]; then
       WHERE=" (in the project directory $TREE: the other tree(s) passed, but the project directory is always gated too, since the hook cannot prove from the command text that it is not what gets pushed)"
     else
       WHERE=" (in $TREE)"

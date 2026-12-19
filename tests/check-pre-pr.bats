@@ -2163,6 +2163,8 @@ git push origin other"
   [[ "$output" == *"$sha"* ]] || return 1
   [[ "$output" == *"($CUR)"* ]] || return 1
   [[ "$output" == *"SKIP_PRE_PR_GATE=1"* ]] || return 1
+  [[ "$output" == *"in a separate command"* ]] || return 1
+  [[ "$output" == *"is gated in that worktree instead"* ]] || return 1
 }
 
 @test "push target: the project directory runs last and is named as the safety net when it fails" {
@@ -2176,6 +2178,8 @@ git push origin other"
   run run_hook Bash "cd $wt && git push origin other"
   [[ "$output" == *'"decision":"block"'* ]] || return 1
   [[ "$output" == *"the project directory is always gated too"* ]] || return 1
+  [[ "$output" == *"the other tree(s) passed"* ]] || return 1
+  [[ "$output" == *"cannot prove from the command text"* ]] || return 1
   [ "$(head -n 1 "$RAN_IN")" = "$(ran_line "$wt")" ] || return 1
   [ "$(tail -n 1 "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
 }
@@ -2209,4 +2213,96 @@ git push origin other"
   [[ "$output" != *'"decision"'* ]] || return 1
   # Both cached now: neither ran again.
   [ ! -e "$RAN_IN" ]
+}
+
+# --- round 4 ---
+
+@test "push target: a dry run or deletion negated later is a real push, judged for its source" {
+  push_target_setup
+  local c
+  for c in "git push -n --no-dry-run origin other" \
+           "git push origin other -n --no-dry-run" \
+           "git push --dry-run --no-dry origin other" \
+           "git push -d --no-delete origin other"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    assert_blocked_not_run || { echo "not blocked: $c"; return 1; }
+  done
+}
+
+@test "push target: a worktree path spelling a forged HEAD line does not vouch for a source" {
+  push_target_setup
+  local d
+  git branch spoof
+  d="$PT-a"$'\n'"HEAD $(git rev-parse other)"
+  git worktree add -q "$d" spoof
+  mkdir -p "$PT-a/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo ran >> "$RAN_IN"' 'exit 0' > "$PT-a/scripts/pre-pr.sh"
+  chmod +x "$PT-a/scripts/pre-pr.sh"
+  run run_hook Bash "git push origin other"
+  assert_blocked_not_run
+}
+
+@test "push target: a directory recreated at a removed worktree's path does not vouch for a source" {
+  push_target_setup
+  git worktree add -q "$PT-gone" other
+  rm -rf "$PT-gone"
+  mkdir -p "$PT-gone/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo ran >> "$RAN_IN"' 'exit 0' > "$PT-gone/scripts/pre-pr.sh"
+  chmod +x "$PT-gone/scripts/pre-pr.sh"
+  run run_hook Bash "git push origin other"
+  assert_blocked_not_run
+}
+
+@test "push target: a worktree whose path holds a newline is still found for its source" {
+  push_target_setup
+  git worktree add -q "$PT-w"$'\n'"nl" other
+  run run_hook Bash "git push origin other"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [[ "$(cat "$RAN_IN")" == *$'\n'"nl|"* ]]
+}
+
+@test "push target: a project without the script still gates both non-project trees" {
+  push_target_setup
+  local wt wt2
+  git branch third other
+  wt=$(pt_worktree wt other)
+  wt2=$(pt_worktree wt2 third)
+  (cd "$wt2" && echo t > t.txt && git add t.txt && git commit -q -m third)
+  git rm -q -r scripts && git commit -q -m noscript
+  run run_hook Bash "cd $wt && git push origin third"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort "$RAN_IN")" = "$(ran_set "$wt" "$wt2")" ]
+}
+
+@test "push target: a subdirectory project gates a source's other worktree at the subdirectory" {
+  subdir_project_setup
+  local wt
+  git switch -q -c b2
+  echo b > b.txt && git add b.txt && git commit -q -m b2
+  git switch -q "$CUR"
+  wt=$(pt_worktree wt b2)
+  run run_hook Bash "git push origin b2"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort "$RAN_IN")" = "$(ran_set "$TMPREPO/sub" "$wt/sub")" ]
+}
+
+@test "push target: a single-tree failure does not claim other trees passed" {
+  push_target_setup
+  write_script '#!/bin/bash' 'exit 1'
+  run run_hook Bash "git push origin HEAD"
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
+  [[ "$output" == *'failed (exit non-zero) — push'* ]] || return 1
+  [[ "$output" != *"other tree(s) passed"* ]]
+}
+
+@test "push target: a project the command itself pushes is not called the safety net" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  write_script '#!/bin/bash' 'exit 1'
+  run run_hook Bash "git push origin HEAD && cd $wt && git push origin HEAD"
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
+  [[ "$output" == *"(in $(cd "$TMPREPO" && pwd -P))"* ]] || return 1
+  [[ "$output" != *"always gated too"* ]]
 }
