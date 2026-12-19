@@ -996,6 +996,43 @@ _replay_element() {
   return 0
 }
 
+# git push's long options, as `git push -h` lists them (git 2.56):
+# name:kind, kind v = takes the next word unless written --name=value,
+# o = optional =value, f = flag; a trailing n = not negatable.
+_PUSH_LONGOPTS="verbose:f quiet:f repo:v all:f branches:f mirror:f delete:f tags:f dry-run:f porcelain:f force:f force-with-lease:o force-if-includes:f recurse-submodules:v thin:f receive-pack:v exec:v set-upstream:f progress:f prune:f no-verify:fn verify:fn follow-tags:f signed:o atomic:f push-option:v ipv4:fn ipv6:fn"
+
+# _push_long_opt <--word> resolves a long option as git's parse-options
+# does: an exact name or no-name, else a unique abbreviation of either.
+# Sets OPT_NAME, OPT_KIND and OPT_UNSET (1: negated); returns 1 when git
+# refuses the word (ambiguous or unknown) and so never runs the push.
+_push_long_opt() {
+  local w="${1#--}" spec name kind neg hits=0
+  w="${w%%=*}"
+  OPT_NAME="" OPT_KIND="" OPT_UNSET=0
+  for spec in $_PUSH_LONGOPTS; do
+    name="${spec%%:*}" kind="${spec#*:}" neg=1
+    case "$kind" in *n) neg=0 kind="${kind%n}" ;; esac
+    if [ "$w" = "$name" ]; then
+      OPT_NAME="$name" OPT_KIND="$kind" OPT_UNSET=0
+      return 0
+    fi
+    if [ "$neg" -eq 1 ] && [ "$w" = "no-$name" ]; then
+      OPT_NAME="$name" OPT_KIND="$kind" OPT_UNSET=1
+      return 0
+    fi
+    case "$name" in
+      "$w"*) hits=$((hits + 1)) OPT_NAME="$name" OPT_KIND="$kind" OPT_UNSET=0; continue ;;
+    esac
+    [ "$neg" -eq 1 ] || continue
+    case "no-$name" in
+      "$w"*) hits=$((hits + 1)) OPT_NAME="$name" OPT_KIND="$kind" OPT_UNSET=1 ;;
+    esac
+  done
+  [ "$hits" -eq 1 ] && return 0
+  OPT_NAME="" OPT_KIND="" OPT_UNSET=0
+  return 1
+}
+
 # _push_sources <verb> <words...> -> sets SRCS (source revisions) and
 # SRC_BLOCK (non-empty: a reason to refuse regardless of revisions).
 _push_sources() {
@@ -1003,7 +1040,7 @@ _push_sources() {
   shift
   SRCS=()
   SRC_BLOCK=""
-  local a positional=0 skip_next=0 want=0 dry=0 del=0 opts_done=0
+  local a c rest positional=0 skip_next=0 want=0 dry=0 del=0 opts_done=0
   local -a refs=()
   for a in "$@"; do
     if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
@@ -1020,17 +1057,37 @@ _push_sources() {
     if [ "$opts_done" -eq 0 ]; then
       case "$a" in
         --) opts_done=1; continue ;;
-        # Negatable, last one wins, unique abbreviations accepted. A short
-        # cluster (-nf) is not read: its sources stay judged.
-        -n|--dry-run|--dry-ru|--dry-r|--dry|--dr) dry=1; continue ;;
-        --no-dry-run|--no-dry-ru|--no-dry-r|--no-dry|--no-dr) dry=0; continue ;;
-        -d|--delete|--delet|--dele|--del|--de) del=1; continue ;;
-        --no-delete|--no-delet|--no-dele|--no-del|--no-de) del=0; continue ;;
-        --all|--mirror|--branches)
-          SRC_BLOCK="this push sends every local branch ($a), and scripts/pre-pr.sh can only verify the checked-out HEAD"
-          return 0 ;;
-        --repo|-o|--push-option|--receive-pack|--exec) skip_next=1; continue ;;
-        -*) continue ;;
+        --*)
+          # Negatable, last one wins. A word git refuses stops the push.
+          _push_long_opt "$a" || continue
+          case "$OPT_NAME" in
+            dry-run) dry=$((1 - OPT_UNSET)) ;;
+            delete) del=$((1 - OPT_UNSET)) ;;
+            all|branches|mirror)
+              if [ "$OPT_UNSET" -eq 0 ]; then
+                SRC_BLOCK="this push sends every local branch ($a), and scripts/pre-pr.sh can only verify the checked-out HEAD"
+                return 0
+              fi ;;
+          esac
+          if [ "$OPT_KIND" = v ] && [ "$OPT_UNSET" -eq 0 ] && [ "$a" = "${a%%=*}" ]; then
+            skip_next=1
+          fi
+          continue ;;
+        -?*)
+          # A short cluster (-nf, -fo VALUE, -oVALUE): -o takes the rest of
+          # the word, or the next word when nothing is left.
+          rest="${a#-}"
+          while [ -n "$rest" ]; do
+            c="${rest:0:1}" rest="${rest:1}"
+            case "$c" in
+              n) dry=1 ;;
+              d) del=1 ;;
+              o) [ -n "$rest" ] || skip_next=1; break ;;
+              v|q|f|u|4|6) ;;
+              *) break ;;
+            esac
+          done
+          continue ;;
       esac
     fi
     positional=$((positional + 1))

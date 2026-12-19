@@ -2306,3 +2306,181 @@ git push origin other"
   [[ "$output" == *"(in $(cd "$TMPREPO" && pwd -P))"* ]] || return 1
   [[ "$output" != *"always gated too"* ]]
 }
+
+# --- round 5 ---
+
+
+@test "push target: every negated abbreviation re-enables the source check" {
+  push_target_setup
+  local n
+  for n in --no-dry-run --no-dry-ru --no-dry-r --no-dry --no-dr; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "git push -n $n origin other"
+    assert_blocked_not_run || { echo "not blocked: $n"; return 1; }
+  done
+  for n in --no-delete --no-delet --no-dele --no-del --no-de; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "git push -d $n origin other"
+    assert_blocked_not_run || { echo "not blocked: $n"; return 1; }
+  done
+}
+
+@test "push target: every dry-run or delete abbreviation skips the source check" {
+  push_target_setup
+  local s
+  for s in -n --dry-run --dry-ru --dry-r --dry --dr -d --delete --delet --dele --del --de; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "git push $s origin other"
+    [[ "$output" != *'"decision"'* ]] || { echo "blocked: $s"; return 1; }
+  done
+}
+
+@test "push target: negating one flag leaves the other in force" {
+  push_target_setup
+  local c
+  for c in "git push -n -d --no-delete origin other" "git push -d -n --no-dry-run origin other"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    [[ "$output" != *'"decision"'* ]] || { echo "blocked: $c"; return 1; }
+  done
+}
+
+@test "push target: a prunable entry does not hide a later live worktree" {
+  push_target_setup
+  local wt
+  git worktree add -q --detach "$PT-a" other
+  rm -rf "$PT-a"
+  wt=$(pt_worktree b other)
+  run run_hook Bash "git push origin other"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort "$RAN_IN")" = "$(ran_set "$TMPREPO" "$wt")" ]
+}
+
+@test "push target: a project gated as a source's other worktree is not called the safety net" {
+  push_target_setup
+  local wt
+  wt=$(pt_worktree wt other)
+  write_script '#!/bin/bash' 'exit 1'
+  run run_hook Bash "cd $wt && git push origin $CUR"
+  [[ "$output" == *'"decision":"block"'* ]] || return 1
+  [[ "$output" == *"(in $(cd "$TMPREPO" && pwd -P))"* ]] || return 1
+  [[ "$output" != *"always gated too"* ]]
+}
+
+fake_script() {
+  mkdir -p "$1/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo fake >> "$RAN_IN"' 'exit 0' > "$1/scripts/pre-pr.sh"
+  chmod +x "$1/scripts/pre-pr.sh"
+}
+
+@test "push target: a listed path whose gitfile names another worktree at a different HEAD does not vouch" {
+  push_target_setup
+  local w3
+  git branch x
+  w3=$(pt_worktree w3 x)
+  git worktree add -q --detach "$PT-w1" other
+  rm -rf "$PT-w1"; mkdir "$PT-w1"; cp "$w3/.git" "$PT-w1/.git"
+  fake_script "$PT-w1"
+  run run_hook Bash "git push origin other"
+  assert_blocked_not_run
+}
+
+@test "push target: a listed path whose gitfile names another repository at the same sha does not vouch" {
+  push_target_setup
+  git clone -q "$TMPREPO" "$PT-clone"
+  git -C "$PT-clone" checkout -q other
+  git worktree add -q --detach "$PT-w1" other
+  rm -rf "$PT-w1"; mkdir "$PT-w1"
+  printf 'gitdir: %s\n' "$PT-clone/.git" > "$PT-w1/.git"
+  fake_script "$PT-w1"
+  run run_hook Bash "git push origin other"
+  assert_blocked_not_run
+}
+
+@test "push target: a listed path that is a symlink into a subdirectory of a live worktree is not its toplevel" {
+  push_target_setup
+  local zz
+  git worktree add -q --detach "$PT-zz" other
+  git worktree add -q --detach "$PT-aa" other
+  rm -rf "$PT-aa"
+  mkdir -p "$PT-zz/sub/.git"
+  fake_script "$PT-zz/sub"
+  ln -s "$PT-zz/sub" "$PT-aa"
+  zz=$(cd "$PT-zz" && pwd -P)
+  run run_hook Bash "git push origin other"
+  [[ "$output" != *'"decision"'* ]] || return 1
+  [ "$(sort "$RAN_IN")" = "$(ran_set "$TMPREPO" "$zz")" ]
+}
+
+@test "push target: a worktree whose admin gitdir points nowhere is skipped as prunable" {
+  push_target_setup
+  local id
+  git worktree add -q --detach "$PT-p" other
+  fake_script "$PT-p"
+  id=$(basename "$(git -C "$PT-p" rev-parse --git-dir)")
+  printf '%s\n' "$PT-nowhere/.git" > "$(git rev-parse --git-common-dir)/worktrees/$id/gitdir"
+  run run_hook Bash "git push origin other"
+  assert_blocked_not_run
+}
+
+@test "push target: a value option's abbreviation takes the next word, so a dry-run or delete there is a value" {
+  push_target_setup
+  local c
+  for c in "git push --rep -n origin other" \
+           "git push --push-o -d origin other" \
+           "git push --receive -n origin other" \
+           "git push --ex -n origin other" \
+           "git push --recurse-sub -n origin other" \
+           "git push -fo -n origin other" \
+           "git push -o-n origin other" \
+           "git push -n --no-dry- origin other"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    assert_blocked_not_run || { echo "not blocked: $c"; return 1; }
+  done
+}
+
+@test "push target: a negated value option takes no value, so the next word is the remote" {
+  push_target_setup
+  local c
+  for c in "git push --no-repo origin other" "git push --no-push-option origin other"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    assert_blocked_not_run || { echo "not blocked: $c"; return 1; }
+  done
+}
+
+@test "push target: a dry run inside a short cluster or after --opt=value skips the source check" {
+  push_target_setup
+  local c
+  for c in "git push -nf origin other" "git push -fd origin other" \
+           "git push --repo=x -n origin other" "git push -ox -n origin other"; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "$c"
+    [[ "$output" != *'"decision"'* ]] || { echo "blocked: $c"; return 1; }
+  done
+}
+
+@test "push target: an abbreviation of --all, --branches or --mirror is refused" {
+  push_target_setup
+  local o
+  for o in --al --b --branch --m --mir; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "git push $o origin"
+    assert_blocked_not_run || { echo "not blocked: $o"; return 1; }
+    [[ "$output" == *"sends every local branch"* ]] || return 1
+  done
+}
+
+@test "push target: an ambiguous abbreviation is read as neither option" {
+  push_target_setup
+  local o
+  for o in --d --no-d; do
+    rm -f "$RAN_IN"
+    run run_hook Bash "git push -n $o origin other"
+    [[ "$output" != *'"decision"'* ]] || { echo "blocked: $o"; return 1; }
+    rm -f "$RAN_IN"
+    run run_hook Bash "git push $o origin other"
+    assert_blocked_not_run || { echo "not blocked: $o"; return 1; }
+  done
+}
