@@ -378,12 +378,19 @@ fi
 # them. Items read together in one operation must share one availability
 # window. A round-trip test run in the OWNING process passes on this defect.
 
-# MANUAL CHECK — Migration split (R24): if the diff introduces a required
-# (non-null without default) column/field on a table/type with existing
-# callers, verify the change is split into additive + backfill and
-# strict-constraint flip migrations, not combined into one, AND that a
-# test exercises the intermediate state (after step 1, before step 2) with
-# concurrent writers including at least one caller not yet updated.
+# MANUAL CHECK — Migration rollout safety (R24, rule-details/R24.md): if the
+# diff introduces a required (non-null without default) column/field on a
+# table/type with existing callers, verify the change is split into
+# additive + backfill and strict-constraint flip migrations, not combined
+# into one, AND that a test exercises the intermediate state (after step 1,
+# before step 2) with concurrent writers including at least one caller not
+# yet updated. For ANY schema change, also name the deploy order and walk
+# the previous release through the window: a backfill run before old
+# writers stop misses their rows, a constraint the old code needs is
+# dropped only in the contract step, and every writer of old rows under a
+# `NOT VALID` constraint is listed. After the last base merge, re-check the
+# apply order of the branch's migrations. The R24 pre-step below covers only
+# the applied-migration edit clause.
 
 ##### END MANUAL CHECKS #####
 ```
@@ -419,13 +426,15 @@ a clean baseline:
 
 ### Step 2-5: Self-R-Check (Mini Sub-agent Pass)
 
-Before declaring Phase 2 complete, run a focused R-check pass with the same three sub-agents used in Phase 3, but with a narrowed prompt that targets ONLY the Recurring Issue Checklist (R1-R57 + RS*/RT*). Phase 3's Round 1 historically surfaces a large number of findings because Phase 2 has not yet run any R-check — pulling the first R-check into Phase 2 lets Phase 3 act as incremental verification rather than first-pass discovery.
+Before declaring Phase 2 complete, run a focused R-check pass with the same three sub-agents used in Phase 3, but with a narrowed prompt that targets ONLY the Recurring Issue Checklist (R1-R58 + RS*/RT*). Phase 3's Round 1 historically surfaces a large number of findings because Phase 2 has not yet run any R-check — pulling the first R-check into Phase 2 lets Phase 3 act as incremental verification rather than first-pass discovery.
 
 **Pre-step: mechanical R3 propagation check**. Run `bash ~/.claude/hooks/check-propagation.sh [base-ref]` (default base: `main`) before launching the sub-agents. The hook surfaces three categories of unpropagated diff-wide changes — symbol renames (Minor, advisory), constant value changes (Major), and string literal changes (Major). Address its findings or annotate them as deliberate skips before the sub-agent pass; this front-loads the easy R3 wins so the sub-agents can focus on the AST-level R3 cases (signature changes, type renames) the regex tool cannot detect.
 
 **Pre-step: mechanical R35 deployment-artifact check**. Run `bash ~/.claude/hooks/check-deployment-artifact.sh [base-ref]` alongside the propagation check. The hook detects deployment artifacts (Dockerfile, K8s manifests, Helm charts, Terraform, CI/CD workflows, IAM/TLS material, IdP metadata, mesh policy CRDs, webhook signing-key config) in the diff, classifies severity Tier-1 (Major) vs Tier-2 (Critical) by path keyword, and warns when no `*-manual-test.md` is added. If the gate fires and no artifact is added, generate the manual-test.md with the required sections (Pre-conditions / Steps / Expected result / Rollback, plus Tier-2 Adversarial scenarios) before proceeding to the sub-agent pass.
 
-**Pre-step: mechanical R2 / RT3 hardcoded-reuse check**. Run `bash ~/.claude/hooks/check-hardcoded-reuse.sh [base-ref]` alongside the propagation and deployment-artifact checks. The hook indexes module-level `const NAME = literal` declarations across unchanged source files and cross-references diff `+` lines for hardcoded values that match an existing constant. String matches surface as Major (precise), numeric matches as Minor (small numbers collide easily). When the hook flags a value, first confirm the flagged literal and the named constant share *meaning*, not merely the same bytes (see R2's value-equality-is-not-meaning-equality clause) — a `3600` cache-TTL matching a `3600` clock-skew constant is a coincidence, and importing one for the other couples two independent concepts that will drift silently. Only after that check passes, replace the hardcoded literal with an import of the named constant before the sub-agent pass — front-loads the easy R2 / RT3 wins so sub-agents focus on R2 cases the regex tool cannot detect (computed expressions, semantically-equivalent-but-syntactically-different values). When the value coincides but the concept differs, do NOT replace — keep them separate and note why.
+**Pre-step: mechanical R24 applied-migration edit check**. Run `bash ~/.claude/hooks/check-migration-edit.sh [base-ref]` alongside the deployment-artifact check. It reports a migration file that existed on the base and the branch modified or deleted — an edit that blocks every environment that applied the old bytes while fresh CI stays green. For each hit, move the change into a new migration, show the file was never applied by any shared environment, or, when the edit is unavoidable, record the applied environments and the re-sync step in the PR. It sees only R24's immutability clause; the rollout-window clauses stay with the sub-agent pass.
+
+**Pre-step: mechanical R2 / RT3 hardcoded-reuse check**. Run `bash ~/.claude/hooks/check-hardcoded-reuse.sh [base-ref]` alongside the propagation and deployment-artifact checks. The hook indexes module-level `const NAME = literal` declarations across unchanged source files and cross-references diff `+` lines for hardcoded values that match an existing constant. String matches surface as Major (precise), numeric matches as Minor (small numbers collide easily). When the hook flags a value, first confirm the flagged literal and the named constant share *meaning*, not merely the same bytes (see R2's value-equality-is-not-meaning-equality clause) — a `3600` cache-TTL matching a `3600` clock-skew constant is a coincidence, and importing one for the other couples two independent concepts that will drift silently. Only after that check passes, replace the hardcoded literal with an import of the named constant before the sub-agent pass — front-loads the easy R2 / RT3 wins so sub-agents focus on R2 cases the regex tool cannot detect (computed expressions, semantically-equivalent-but-syntactically-different values). When the value coincides but the concept differs, do NOT replace — keep them separate and note why. The other deliberate keep is RT3's property-under-test pin: the single test assertion that spells out a constant's literal value because that value is what the test exists to check.
 
 **Pre-step: mechanical RS1 / R30 / R36 line-pattern checks**. Three additional hooks scan diff `+` lines for single-line anti-patterns that don't need codebase context:
 
@@ -468,9 +477,9 @@ You are a [role name] performing a focused self-check of the Phase 2 implementat
 against the Recurring Issue Checklist ONLY.
 
 Scope (rules to check):
-- Functionality expert: R1-R57
-- Security expert: R1-R57 + RS1-RS6
-- Testing expert: R1-R57 + RT1-RT11
+- Functionality expert: R1-R58
+- Security expert: R1-R58 + RS1-RS7
+- Testing expert: R1-R58 + RT1-RT11
 
 Out of scope: novel findings outside the Recurring Issue Checklist — those are Phase 3's
 responsibility, not this self-check.

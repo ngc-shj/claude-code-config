@@ -145,6 +145,8 @@
       "Bash(bash ~/.claude/hooks/check-propagation.sh *)",
       "Bash(bash ~/.claude/hooks/check-deployment-artifact.sh)",
       "Bash(bash ~/.claude/hooks/check-deployment-artifact.sh *)",
+      "Bash(bash ~/.claude/hooks/check-migration-edit.sh)",
+      "Bash(bash ~/.claude/hooks/check-migration-edit.sh *)",
       "Bash(bash ~/.claude/hooks/check-hardcoded-reuse.sh)",
       "Bash(bash ~/.claude/hooks/check-hardcoded-reuse.sh *)",
       "Bash(bash ~/.claude/hooks/check-timing-safe.sh)",
