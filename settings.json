@@ -230,6 +230,11 @@
           },
           {
             "type": "command",
+            "command": "bash ~/.claude/hooks/block-self-matching-wait.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "bash ~/.claude/hooks/block-vcs-history-rewrite.sh",
             "timeout": 5
           },
