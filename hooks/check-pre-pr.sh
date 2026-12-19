@@ -485,13 +485,21 @@ run_direct() {
     printf 'check-pre-pr: could not resolve repo root — gate not run\n' >&2
     exit 2
   fi
-  # Run from another worktree of the same repository: verify that worktree,
-  # the tree a push from here sends (see resolve_push_target).
-  local here_top
-  here_top=$(_same_repo_toplevel "$PWD" "$repo_root") || here_top=""
-  if [ -n "$here_top" ] && [ "$here_top" != "$(_toplevel "$repo_root")" ]; then
-    printf 'check-pre-pr: running in worktree %s instead of %s\n' "$here_top" "$repo_root" >&2
-    repo_root="$here_top"
+  # Run from another worktree of the same repository: verify that worktree
+  # (at the project's subdirectory), the tree a push from here sends (see
+  # resolve_push_target). A worktree without the project's script fails
+  # loudly, as the hook does, rather than reporting nothing to run.
+  local here_top root_p here
+  root_p=$(cd "$repo_root" 2>/dev/null && pwd -P) || root_p="$repo_root"
+  here_top=$(_same_repo_toplevel "$PWD" "$root_p") || here_top=""
+  here="$here_top$(_project_prefix "$root_p")"
+  if [ -n "$here_top" ] && [ "$here" != "$root_p" ]; then
+    printf 'check-pre-pr: running in worktree %s instead of %s\n' "$here" "$repo_root" >&2
+    if [ -x "$repo_root/scripts/pre-pr.sh" ] && [ ! -x "$here/scripts/pre-pr.sh" ]; then
+      printf 'check-pre-pr: %s has no executable scripts/pre-pr.sh although %s has one — gate not run\n' "$here" "$repo_root" >&2
+      exit 2
+    fi
+    repo_root="$here"
   fi
 
   local script="$repo_root/scripts/pre-pr.sh"
@@ -543,27 +551,33 @@ run_direct() {
 # whatever the command pushed, so a push from another worktree, or of another
 # branch, was gated on a tree it never shipped.
 #
+# The project directory and the tree the command starts in are ALWAYS gated.
+# No reading of the command text knows what the shell will do with it —
+# control flow, aliases, CDPATH, zsh's two-argument cd, an environment that
+# relocates git — so whatever the replay below finds is only ever ADDED, and
+# no command is gated on fewer trees than the project-directory-only gate.
+#
 # resolve_push_target reads the command with a quote-aware tokenizer (never
-# evaluated) and replays its `cd`s and `git -C`s in order, collecting EVERY
-# push and PR-create segment. Each one contributes:
-#   - the tree it runs in, which is gated (another worktree of this repository
-#     is gated in place of $CLAUDE_PROJECT_DIR — the retarget);
+# evaluated) and replays its cds, pushds and git -Cs in order, collecting every
+# push and PR-create segment whose directory it can follow. Each one adds:
+#   - the tree it runs in, which is gated too;
 #   - every source revision it sends, resolved by git: one that is not that
 #     tree's HEAD is refused, since no checked-out tree holds it.
-# The retarget only ever REPLACES the project directory when the replay is
-# exact. Anything whose meaning depends on the shell rather than the text — an
-# expansion ($, backticks), a subshell or group, `||`, `&`, pushd/popd, a
-# command handed to another interpreter (bash -c, eval, xargs, sudo), a cd
-# target spelled with an expansion, --git-dir/--work-tree — marks the parse
-# ambiguous, and an ambiguous parse ADDS the project directory and the
-# starting cwd to whatever it found instead. So no command is gated on fewer
-# trees than before. A push after a cd/-C to a literal path that does not
-# exist yet (a worktree the same command creates) is refused: no tree that
-# exists now is the one it sends.
+# A directory spelled with an expansion, or a git environment the command
+# changes (GIT_DIR=, export GIT_*, --git-dir), makes the segments it affects
+# unfollowable: they add nothing. A push after a cd/-C to a literal path that
+# does not exist yet (a worktree the same command creates) is refused, since no
+# tree that exists now is the one it sends; so are --all, --mirror, --branches,
+# the matching refspec ':' and patterns.
 #
-# Not covered (unchanged): what a push with no refspec sends under
-# push.default=matching or a configured remote.<name>.push, and tags sent by
-# --tags/--follow-tags; the gate still runs on the pushing tree for those.
+# When $CLAUDE_PROJECT_DIR is a subdirectory of its repository, every tree is
+# gated at that same subdirectory.
+#
+# Not covered (unchanged from the project-directory-only gate): what a push
+# with no refspec sends under push.default=matching or a configured
+# remote.<name>.push, tags sent by --tags/--follow-tags, sources spelled with
+# an expansion, and pushes spelled through a git alias. The project directory
+# and the start tree still run for those.
 
 # _toplevel <dir> -> stdout: the worktree's toplevel, or fail.
 _toplevel() {
@@ -588,6 +602,14 @@ _same_repo_toplevel() {
   printf '%s' "$top"
 }
 
+# _project_prefix <physical project dir> -> stdout: its path below its
+# worktree's toplevel ("" at the toplevel or outside a repository).
+_project_prefix() {
+  local top
+  top=$(_toplevel "$1") || return 0
+  case "$1" in "$top"/*) printf '%s' "${1#"$top"}" ;; esac
+}
+
 # _describe_head <dir> -> stdout: "<short sha> (<branch or detached HEAD>)".
 _describe_head() {
   local sha branch
@@ -599,26 +621,28 @@ _describe_head() {
 # Token markers. \x01 is stripped from the input first, so no word can
 # collide with them.
 _T_AND=$'\x01AND'   # &&  — next command runs only if this one succeeded
-_T_SEQ=$'\x01SEQ'   # ; or newline — next command runs regardless
+_T_SEQ=$'\x01SEQ'   # ; newline || — another command follows
 _T_PIPE=$'\x01PIPE' # |  — pipeline element (runs in a subshell)
+_T_BG=$'\x01BG'     # &  — the command before it runs in a subshell
+_T_OPEN=$'\x01OPEN' # ( $( ` — a subshell starts: its cd does not outlive it
+_T_CLOSE=$'\x01CLOSE' # ) ` — the subshell ends
 
 # _tokenize <command>
-# Sets TOK (words and markers) and sets TOK_AMBIGUOUS=1 for any construct the
-# replay cannot follow exactly. Quotes are honoured, heredoc bodies and
-# comments are skipped, redirections and their targets are dropped.
+# Sets TOK (words and markers). Quotes are honoured, heredoc bodies and
+# comments are skipped, redirections and their targets are dropped. A word
+# keeps expansion text ($, backticks) verbatim, so the replay can tell it is
+# unknowable. \x1f, the replay's word separator, is removed: bash would not
+# split there either. Input over 64 KiB yields no tokens.
 _tokenize() {
   local LC_ALL=C
   local s="${1//$'\x01'/}"
-  local len=${#s} i=0 c n cur="" have=0 q="" drop_next=0 op w
-  local hd_active=0 hd_idx=0 hd_line=""
+  s="${s//$'\x1f'/}"
+  local len=${#s} i=0 c n cur="" have=0 q="" drop_next=0 op w strip bt=0
+  local hd_active=0 hd_idx=0 hd_line="" hd
   local -a heredocs=()
   TOK=()
-  TOK_AMBIGUOUS=0
   # A bash char loop is quadratic on some versions; refuse rather than stall.
-  if [ "$len" -gt 65536 ]; then
-    TOK_AMBIGUOUS=1
-    return 0
-  fi
+  [ "$len" -le 65536 ] || return 0
   _flush() {
     if [ "$have" -eq 1 ]; then
       if [ "$drop_next" -eq 1 ]; then
@@ -634,11 +658,14 @@ _tokenize() {
     c="${s:i:1}"
     n="${s:i+1:1}"
     if [ "$hd_active" -eq 1 ]; then
-      # Inside a heredoc body: skip lines up to each pending delimiter (a
-      # leading-tab-stripped match also ends a <<- body).
+      # Inside a heredoc body: skip lines up to each pending delimiter. Each
+      # entry is "<strip>:<word>"; only <<- strips leading tabs.
       if [ "$c" = $'\n' ]; then
-        hd_line="${hd_line#"${hd_line%%[!$'\t']*}"}"
-        if [ "$hd_line" = "${heredocs[hd_idx]}" ]; then
+        hd="${heredocs[hd_idx]}"
+        if [ "${hd%%:*}" = 1 ]; then
+          hd_line="${hd_line#"${hd_line%%[!$'\t']*}"}"
+        fi
+        if [ "$hd_line" = "${hd#*:}" ]; then
           hd_idx=$((hd_idx + 1))
           if [ "$hd_idx" -ge "${#heredocs[@]}" ]; then
             hd_active=0; hd_idx=0; heredocs=()
@@ -656,8 +683,15 @@ _tokenize() {
     elif [ "$q" = '"' ]; then
       case "$c" in
         '"') q="" ;;
-        '\') cur+="$n"; i=$((i + 1)) ;;
-        '$'|'`') TOK_AMBIGUOUS=1; cur+="$c" ;;
+        '\')
+          # Inside double quotes a backslash escapes only these; before any
+          # other character bash keeps it.
+          case "$n" in
+            '$'|'`'|'"'|'\') cur+="$n"; i=$((i + 1)) ;;
+            $'\n') i=$((i + 1)) ;;
+            *) cur+="$c" ;;
+          esac
+          ;;
         *) cur+="$c" ;;
       esac
     else
@@ -678,12 +712,12 @@ _tokenize() {
             _flush; drop_next=1; i=$((i + 1))
             [ "${s:i+1:1}" = '>' ] && i=$((i + 1))
           else
-            _flush; TOK_AMBIGUOUS=1; TOK+=("$_T_SEQ")
+            _flush; TOK+=("$_T_BG")
           fi
           ;;
         '|')
           if [ "$n" = '|' ]; then
-            _flush; TOK_AMBIGUOUS=1; TOK+=("$_T_SEQ"); i=$((i + 1))
+            _flush; TOK+=("$_T_SEQ"); i=$((i + 1))
           else
             _flush; TOK+=("$_T_PIPE")
             [ "$n" = '&' ] && i=$((i + 1))
@@ -699,6 +733,8 @@ _tokenize() {
           done
           case "$op" in
             '<<'|'<<-')
+              strip=0
+              [ "$op" = '<<-' ] && strip=1
               # Read the delimiter word (quotes removed) now.
               while [ "${s:i+1:1}" = ' ' ] || [ "${s:i+1:1}" = $'\t' ]; do i=$((i + 1)); done
               w=""
@@ -707,9 +743,8 @@ _tokenize() {
                 case "$n" in ''|' '|$'\t'|$'\n'|';'|'&'|'|'|'<'|'>') break ;; "'"|'"'|'\') ;; *) w+="$n" ;; esac
                 i=$((i + 1))
               done
-              heredocs+=("$w")
+              heredocs+=("$strip:$w")
               ;;
-            '<<<') drop_next=1 ;;
             *) drop_next=1 ;;
           esac
           ;;
@@ -717,16 +752,14 @@ _tokenize() {
           if [ "$n" = $'\n' ]; then
             i=$((i + 1))   # line continuation
           else
-            TOK_AMBIGUOUS=1; cur+="$n"; have=1; i=$((i + 1))
+            cur+="$n"; have=1; i=$((i + 1))
           fi
           ;;
-        '$')
-          # Kept in the word: a cd target spelled with an expansion is
-          # unresolvable here but not "missing" (see _replay_element).
-          TOK_AMBIGUOUS=1; cur+="$c"; have=1
-          ;;
-        '`'|'('|')'|'{'|'}')
-          TOK_AMBIGUOUS=1; _flush; TOK+=("$_T_SEQ")
+        '(') _flush; TOK+=("$_T_OPEN") ;;
+        ')') _flush; TOK+=("$_T_CLOSE") ;;
+        '`')
+          _flush
+          if [ "$bt" -eq 0 ]; then bt=1; TOK+=("$_T_OPEN"); else bt=0; TOK+=("$_T_CLOSE"); fi
           ;;
         '#')
           if [ "$have" -eq 0 ]; then
@@ -741,8 +774,6 @@ _tokenize() {
     fi
     i=$((i + 1))
   done
-  # An unterminated quote leaves the text's meaning to the shell.
-  [ -z "$q" ] || TOK_AMBIGUOUS=1
   _flush
   return 0
 }
@@ -771,108 +802,178 @@ _record() {
   REC_ARGS+=("$*")
 }
 
-# _resolve_dir <base> <path> -> stdout: physical path, or fail.
+# _lexical <absolute path> -> stdout: the path with . and .. folded, as bash's
+# default `cd -L` does before it changes directory.
+_lexical() {
+  local rest="${1#/}/" part out=""
+  while [ -n "$rest" ]; do
+    part="${rest%%/*}"
+    rest="${rest#*/}"
+    case "$part" in
+      ''|.) ;;
+      ..) out="${out%/*}" ;;
+      *) out="$out/$part" ;;
+    esac
+  done
+  printf '%s' "${out:-/}"
+}
+
+# _resolve_dir <base> <path> <logical|physical> -> stdout: where a cd
+# (logical: bash's default) or a chdir (physical: cd -P, git -C) lands, or
+# fail when that is not a directory. bash falls back to the physical path when
+# the logical one is not a directory, and so does this.
 _resolve_dir() {
-  local base="$1" p="$2"
+  local base="$1" p="$2" mode="$3" l
   case "$p" in
     "~") p="$HOME" ;;
     "~/"*) p="$HOME/${p#\~/}" ;;
     "~"*) return 1 ;;
   esac
   case "$p" in /*) ;; *) p="$base/$p" ;; esac
+  if [ "$mode" = logical ]; then
+    l=$(_lexical "$p")
+    if [ -d "$l" ]; then
+      printf '%s' "$l"
+      return 0
+    fi
+  fi
   [ -d "$p" ] || return 1
-  (cd "$p" 2>/dev/null && pwd -P)
+  (cd -P "$p" 2>/dev/null && pwd -P)
 }
 
 # Directory marker for a literal path that does not exist (yet): a push run
 # there cannot be verified, so resolve_push_target refuses it.
 _MISSING=$'\x01MISSING:'
 
-# _chdir <base> <path> -> CHDIR, the directory a cd/-C to <path> lands in.
-# Fails (after marking the parse ambiguous) when the path is spelled with an
-# expansion; sets CHDIR to "$_MISSING<path>" when it is literal but absent.
+# _chdir <base> <path> <logical|physical> -> CHDIR, where a cd/-C to <path>
+# lands. Fails when that cannot be known: a relative path from an unknown base
+# (""), or a path spelled with an expansion. A literal path that is not a
+# directory sets CHDIR to "$_MISSING<path>".
 _chdir() {
-  local base="$1" p="$2"
-  case "$base" in "$_MISSING"*) base="" ;; esac
-  if [ -n "$base" ] && CHDIR=$(_resolve_dir "$base" "$p"); then
+  local base="$1" p="$2" mode="$3"
+  case "$base" in
+    "") case "$p" in /*) base=/ ;; *) return 1 ;; esac ;;
+    "$_MISSING"*)
+      case "$p" in
+        /*) base=/ ;;
+        *) CHDIR="$base/$p"; return 0 ;;
+      esac ;;
+  esac
+  if CHDIR=$(_resolve_dir "$base" "$p" "$mode"); then
     return 0
   fi
-  case "$p" in
-    /*) if CHDIR=$(_resolve_dir / "$p"); then return 0; fi ;;
-  esac
-  TOK_AMBIGUOUS=1
-  case "$p" in
-    *'$'*|*'`'*|"~"?*|"") return 1 ;;
-  esac
+  case "$p" in *'$'*|*'`'*|"~"*|"") return 1 ;; esac
   CHDIR="$_MISSING$p"
   return 0
 }
 
-# _replay_element <words...>: one simple command; updates REPLAY_CWD and the
-# REC_* arrays. In a multi-element pipeline a cd does not persist, so the
-# caller passes PIPELINE_LEN.
+# _relocates <word>: the word names (or assigns) a variable that moves where
+# git or cd acts: its repository, work tree or config, or cd's search path.
+_relocates() {
+  case "$1" in
+    GIT_DIR|GIT_DIR=*|GIT_WORK_TREE|GIT_WORK_TREE=*|GIT_COMMON_DIR|GIT_COMMON_DIR=*) return 0 ;;
+    GIT_INDEX_FILE|GIT_INDEX_FILE=*|GIT_NAMESPACE|GIT_NAMESPACE=*) return 0 ;;
+    GIT_OBJECT_DIRECTORY|GIT_OBJECT_DIRECTORY=*|GIT_CONFIG*) return 0 ;;
+    CDPATH|CDPATH=*|HOME|HOME=*) return 0 ;;
+  esac
+  return 1
+}
+
+# _replay_element <words...>: one simple command; updates REPLAY_CWD ("" once
+# it cannot be known), REPLAY_GIT_UNKNOWN and the REC_* arrays. A pipeline
+# element runs in a subshell, so its cd does not persist (PIPELINE_LEN).
 _replay_element() {
   local -a w=("$@")
-  local k=0 n=${#w[@]} dir
-  # Strip assignments and transparent prefixes.
+  local k=0 n=${#w[@]} dir mode x unknowable=0
+  # Skip assignments, reserved words and transparent prefixes; for a wrapper,
+  # scan ahead to the git or gh it runs. An assignment that relocates git or
+  # cd makes this command unfollowable.
   while [ "$k" -lt "$n" ]; do
+    if _relocates "${w[k]}" && [ "${w[k]#*=}" != "${w[k]}" ]; then
+      unknowable=1; k=$((k + 1)); continue
+    fi
     case "${w[k]}" in
       [A-Za-z_]*=*) k=$((k + 1)) ;;
-      rtk|command|builtin|time|nice|nohup) k=$((k + 1)) ;;
-      env) k=$((k + 1))
-           while [ "$k" -lt "$n" ]; do
-             case "${w[k]}" in
-               [A-Za-z_]*=*) k=$((k + 1)) ;;
-               -i|-) k=$((k + 1)) ;;
-               -*) TOK_AMBIGUOUS=1; k=$((k + 1)) ;;
-               *) break ;;
-             esac
-           done ;;
+      if|then|else|elif|do|while|until|'!'|'{'|time|rtk|command|builtin|nohup|exec) k=$((k + 1)) ;;
+      env|*/env|sudo|*/sudo|nice|*/nice|ionice|timeout|*/timeout|caffeinate|stdbuf|chronic|flock|xargs|*/xargs)
+        # xargs appends words from stdin; env -C/--chdir moves.
+        case "${w[k]}" in xargs|*/xargs) unknowable=1 ;; esac
+        k=$((k + 1))
+        while [ "$k" -lt "$n" ]; do
+          case "${w[k]}" in
+            git|*/git|gh|*/gh) break ;;
+            -C|--chdir|--chdir=*|-C?*) unknowable=1 ;;
+            *=*) ! _relocates "${w[k]}" || unknowable=1 ;;
+          esac
+          k=$((k + 1))
+        done ;;
       *) break ;;
     esac
   done
   [ "$k" -lt "$n" ] || return 0
   case "${w[k]}" in
-    cd)
-      if [ "$PIPELINE_LEN" -gt 1 ]; then TOK_AMBIGUOUS=1; return 0; fi
+    cd|pushd)
+      [ "$PIPELINE_LEN" -le 1 ] || return 0
+      local cmd="${w[k]}"
+      mode=logical
       k=$((k + 1))
       while [ "$k" -lt "$n" ]; do
-        case "${w[k]}" in -P|-L|-e|-@) k=$((k + 1)) ;; *) break ;; esac
+        case "${w[k]}" in
+          -P) mode=physical; k=$((k + 1)) ;;
+          -L|-e|-@|-n) k=$((k + 1)) ;;
+          --) k=$((k + 1)); break ;;
+          *) break ;;
+        esac
       done
-      if [ "$k" -ge "$n" ]; then
-        dir="$HOME"
-      elif [ "${w[k]}" = "-" ]; then
-        TOK_AMBIGUOUS=1; return 0
-      else
-        dir="${w[k]}"
+      dir="${w[k]:-}"
+      # Not followable: CDPATH/HOME given here or inherited for a bare
+      # relative name, zsh's two-argument cd, cd -, pushd's stack forms.
+      if [ "$unknowable" -eq 1 ] || [ $((n - k)) -gt 1 ]; then
+        REPLAY_CWD=""; return 0
       fi
-      _chdir "$REPLAY_CWD" "$dir" || return 0
-      REPLAY_CWD="$CHDIR"
+      case "$dir" in
+        -|+*|-[0-9]*) REPLAY_CWD=""; return 0 ;;
+        "")
+          if [ "$cmd" = pushd ]; then REPLAY_CWD=""; return 0; fi
+          dir="$HOME" ;;
+      esac
+      if [ -n "${CDPATH:-}" ]; then
+        case "$dir" in /*|./*|../*|.|..|"~"*) ;; *) REPLAY_CWD=""; return 0 ;; esac
+      fi
+      if _chdir "$REPLAY_CWD" "$dir" "$mode"; then
+        REPLAY_CWD="$CHDIR"
+      else
+        REPLAY_CWD=""
+      fi
       ;;
-    pushd|popd|bash|sh|zsh|dash|ksh|eval|exec|source|.|xargs|sudo|su|watch|timeout|ssh|script|parallel)
-      TOK_AMBIGUOUS=1
-      ;;
-    git)
+    popd) REPLAY_CWD="" ;;
+    source|.|eval|alias|set)
+      REPLAY_CWD=""; REPLAY_GIT_UNKNOWN=1 ;;
+    export|declare|typeset|local|readonly|unset)
+      for x in "${w[@]:k+1}"; do
+        if _relocates "$x"; then REPLAY_CWD=""; REPLAY_GIT_UNKNOWN=1; fi
+      done ;;
+    git|*/git)
+      [ "$unknowable" -eq 0 ] && [ "$REPLAY_GIT_UNKNOWN" -eq 0 ] || return 0
       local gdir="$REPLAY_CWD"
       k=$((k + 1))
       while [ "$k" -lt "$n" ]; do
         case "${w[k]}" in
           -C)
-            _chdir "$gdir" "${w[k + 1]:-}" || return 0
-            gdir="$CHDIR"
+            if _chdir "$gdir" "${w[k + 1]:-}" physical; then gdir="$CHDIR"; else gdir=""; fi
             k=$((k + 2)) ;;
           -c|--config-env) k=$((k + 2)) ;;
-          --git-dir|--work-tree|--namespace) TOK_AMBIGUOUS=1; k=$((k + 2)) ;;
-          --git-dir=*|--work-tree=*|--namespace=*) TOK_AMBIGUOUS=1; k=$((k + 1)) ;;
+          --git-dir|--work-tree|--namespace|--git-dir=*|--work-tree=*|--namespace=*) return 0 ;;
           -*) k=$((k + 1)) ;;
           *) break ;;
         esac
       done
-      if [ "${w[k]:-}" = push ]; then
+      if [ -n "$gdir" ] && [ "${w[k]:-}" = push ]; then
         _record push "$gdir" "${w[@]:k+1}"
       fi
       ;;
-    gh)
+    gh|*/gh)
+      [ "$unknowable" -eq 0 ] && [ "$REPLAY_GIT_UNKNOWN" -eq 0 ] && [ -n "$REPLAY_CWD" ] || return 0
       if [ "${w[k + 1]:-}" = pr ] && [ "${w[k + 2]:-}" = create ]; then
         _record pr "$REPLAY_CWD" "${w[@]:k+3}"
       fi
@@ -889,6 +990,7 @@ _push_sources() {
   SRCS=()
   SRC_BLOCK=""
   local a positional=0 skip_next=0 want=0 deleting=0 opts_done=0
+  local -a refs=()
   for a in "$@"; do
     if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
     if [ "$verb" = pr ]; then
@@ -914,8 +1016,16 @@ _push_sources() {
     fi
     positional=$((positional + 1))
     # First positional is the repository; the rest are refspecs.
-    [ "$positional" -gt 1 ] || continue
-    [ "$deleting" -eq 1 ] && continue
+    [ "$positional" -gt 1 ] && refs+=("$a")
+  done
+  # git reads options anywhere before --, so a --delete may follow the refspecs.
+  [ "$deleting" -eq 0 ] || return 0
+  for a in "${refs[@]+"${refs[@]}"}"; do
+    case "$a" in
+      :|+:)
+        SRC_BLOCK="this push sends every branch with a same-named one on the remote ('$a'), and scripts/pre-pr.sh can only verify the checked-out HEAD"
+        return 0 ;;
+    esac
     a="${a#+}"
     SRCS+=("${a%%:*}")
   done
@@ -923,8 +1033,9 @@ _push_sources() {
 }
 
 # resolve_push_target <command> <repo_root> <start_cwd>
-# Sets PUSH_TREES (toplevels to gate, project directory included whenever the
-# replay is inexact) and PUSH_BLOCK (non-empty: refuse with this reason).
+# Sets PUSH_TREES (directories to gate: the project directory, the start
+# tree's, then every tree a followed segment runs in) and PUSH_BLOCK
+# (non-empty: refuse with this reason).
 resolve_push_target() {
   local command="$1" repo_root="$2" start="$3"
   PUSH_TREES=()
@@ -932,20 +1043,30 @@ resolve_push_target() {
   REC_VERB=()
   REC_DIR=()
   REC_ARGS=()
-  local repo_top
-  repo_top=$(_toplevel "$repo_root") || repo_top="$repo_root"
-  [ -d "$start" ] || start="$PWD"
-  start=$(cd "$start" 2>/dev/null && pwd -P) || start="$PWD"
+  local root_p prefix top
+  root_p=$(cd "$repo_root" 2>/dev/null && pwd -P) || root_p="$repo_root"
+  prefix=$(_project_prefix "$root_p")
+  case "$start" in /*) [ -d "$start" ] || start="$PWD" ;; *) start="$PWD" ;; esac
+  start=$(_lexical "$start")
+
+  _add_tree "$root_p"
+  if top=$(_same_repo_toplevel "$start" "$root_p"); then
+    _add_tree "$top$prefix"
+  fi
 
   _tokenize "$command"
 
   # Replay: split into commands at AND/SEQ, pipeline elements at PIPE.
   REPLAY_CWD="$start"
+  REPLAY_GIT_UNKNOWN=0
   local t
-  local -a elem=() pipe_elems=()
+  local -a elem=() pipe_elems=() cwd_stack=() git_stack=()
   PIPELINE_LEN=1
+  local in_bg=0
   _end_pipeline() {
     PIPELINE_LEN=${#pipe_elems[@]}
+    # A backgrounded command runs in a subshell, like a pipeline element.
+    [ "$in_bg" -eq 0 ] || PIPELINE_LEN=2
     local e
     for e in "${pipe_elems[@]+"${pipe_elems[@]}"}"; do
       local -a ws=()
@@ -955,6 +1076,7 @@ resolve_push_target() {
     done
     pipe_elems=()
     PIPELINE_LEN=1
+    in_bg=0
   }
   _end_elem() {
     if [ "${#elem[@]}" -gt 0 ]; then
@@ -967,13 +1089,25 @@ resolve_push_target() {
     case "$t" in
       "$_T_PIPE") _end_elem ;;
       "$_T_AND"|"$_T_SEQ") _end_elem; _end_pipeline ;;
+      "$_T_BG") _end_elem; in_bg=1; _end_pipeline ;;
+      "$_T_OPEN")
+        _end_elem; _end_pipeline
+        cwd_stack+=("$REPLAY_CWD"); git_stack+=("$REPLAY_GIT_UNKNOWN") ;;
+      "$_T_CLOSE")
+        _end_elem; _end_pipeline
+        # A ')' with nothing open is a case pattern's: no subshell to leave.
+        if [ "${#cwd_stack[@]}" -gt 0 ]; then
+          REPLAY_CWD="${cwd_stack[${#cwd_stack[@]} - 1]}"
+          REPLAY_GIT_UNKNOWN="${git_stack[${#git_stack[@]} - 1]}"
+          unset 'cwd_stack[${#cwd_stack[@]}-1]' 'git_stack[${#git_stack[@]}-1]'
+        fi ;;
       *) elem+=("$t") ;;
     esac
   done
   _end_elem
   _end_pipeline
 
-  local ambiguous="$TOK_AMBIGUOUS" foreign=0 r top head src tip label
+  local r head src tip label
   local -a args
   for ((r = 0; r < ${#REC_VERB[@]}; r++)); do
     case "${REC_DIR[r]}" in
@@ -983,12 +1117,9 @@ resolve_push_target() {
           "Create the directory (e.g. the worktree) in one command and push from it in the next, or export SKIP_PRE_PR_GATE=1 to bypass for one session.")
         return 0 ;;
     esac
-    if ! top=$(_same_repo_toplevel "${REC_DIR[r]}" "$repo_root"); then
-      # Another repository, or not a repository: not ours to judge.
-      foreign=1
-      continue
-    fi
-    _add_tree "$top"
+    # Another repository, or not a repository: not ours to judge.
+    top=$(_same_repo_toplevel "${REC_DIR[r]}" "$root_p") || continue
+    _add_tree "$top$prefix"
     head=$(git -C "$top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || head=""
     args=()
     if [ -n "${REC_ARGS[r]}" ]; then
@@ -1029,19 +1160,10 @@ resolve_push_target() {
       return 0
     done
   done
-
-  if [ "$ambiguous" -eq 1 ] || [ "$foreign" -eq 1 ] || [ "${#PUSH_TREES[@]}" -eq 0 ]; then
-    # Inexact replay: never gate fewer trees than the project directory and
-    # the tree the command starts in.
-    _add_tree "$repo_top"
-    if top=$(_same_repo_toplevel "$start" "$repo_root"); then
-      _add_tree "$top"
-    fi
-  fi
   return 0
 }
 
-# _add_tree <toplevel>: append to PUSH_TREES unless already present.
+# _add_tree <dir>: append to PUSH_TREES unless already present.
 _add_tree() {
   local x
   for x in "${PUSH_TREES[@]+"${PUSH_TREES[@]}"}"; do
@@ -1148,7 +1270,7 @@ for TREE in "${PUSH_TREES[@]}"; do
 done
 [ "${#GATE_TREES[@]}" -gt 0 ] || exit 0
 
-if [ "${#GATE_TREES[@]}" -gt 1 ] || [ "${GATE_TREES[0]}" != "$(_toplevel "$REPO_ROOT" || printf '%s' "$REPO_ROOT")" ]; then
+if [ "${#GATE_TREES[@]}" -gt 1 ] || [ "${GATE_TREES[0]}" != "$(cd "$REPO_ROOT" 2>/dev/null && pwd -P || printf '%s' "$REPO_ROOT")" ]; then
   printf 'check-pre-pr: gating the pushed tree(s): %s\n' "${GATE_TREES[*]}" >&2
 fi
 
