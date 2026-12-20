@@ -29,6 +29,14 @@ teardown() {
   rm -rf "$OUT"
 }
 
+# The renderer embeds this checkout's absolute path; round 17's briefs were
+# rendered from a checkout at /home/noguchi/..., so a byte comparison has to
+# rewrite the root first or it only passes on that one machine.
+as_round17_checkout() {
+  FROM="$REPO" TO=/home/noguchi/ghq/github.com/ngc-shj/claude-code-config \
+    perl -i -pe 's/\Q$ENV{FROM}\E/$ENV{TO}/g' "$1"
+}
+
 render_all() {
   run python3 "$RENDER" --out "$OUT" \
     --cat-w /sandbox/cat-W --cat-n /sandbox/cat-N \
@@ -77,6 +85,7 @@ m.render('$OUT/broken.template.md', {'FIXTURE': 'f', 'REPO': 'r', 'CAT': 'c'},
     --cat-w "$r17cat" --cat-n "$r17cat" \
     --inventory "$INV" --n-claims 94
   [ "$status" -eq 0 ]
+  as_round17_checkout "$OUT/brief-W.md"
   run diff "$OUT/brief-W.md" "$R17/brief-W.md"
   [ "$status" -eq 0 ]
 }
@@ -88,7 +97,9 @@ m.render('$OUT/broken.template.md', {'FIXTURE': 'f', 'REPO': 'r', 'CAT': 'c'},
   [ "$status" -eq 0 ]
   # Round 17's own brief says "89 claims" here and "the 64 existing claims"
   # twice below; unifying those into one slot is the single intended change.
-  sed -i "s|$OUT/inv64.tsv|/tmp/claude-1000/-home-noguchi-ghq-github-com-ngc-shj-claude-code-config/e392c887-68cf-492b-a61c-d5d0f9838aa9/scratchpad/r17/seed-claims.tsv|" "$OUT/brief-cluster.md"
+  FROM="$OUT/inv64.tsv" TO=/tmp/claude-1000/-home-noguchi-ghq-github-com-ngc-shj-claude-code-config/e392c887-68cf-492b-a61c-d5d0f9838aa9/scratchpad/r17/seed-claims.tsv \
+    perl -i -pe 's/\Q$ENV{FROM}\E/$ENV{TO}/g' "$OUT/brief-cluster.md"
+  as_round17_checkout "$OUT/brief-cluster.md"
   run diff "$OUT/brief-cluster.md" "$R17/brief-cluster.md"
   [ "$status" -eq 1 ]
   [ "$(printf '%s\n' "$output" | grep -c '^[<>]')" -eq 2 ]
