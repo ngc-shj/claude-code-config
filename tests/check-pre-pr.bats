@@ -2522,3 +2522,13 @@ fake_script() {
     assert_blocked_not_run || { echo "not blocked: $c"; return 1; }
   done
 }
+
+# --- round 7 ---
+
+@test "push target: --end-of-options is not the repository" {
+  push_target_setup
+  run run_hook Bash "git push --end-of-options origin $CUR"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *'"decision":"block"'* ]] || return 1
+  [ "$(cat "$RAN_IN")" = "$(ran_line "$TMPREPO")" ]
+}
