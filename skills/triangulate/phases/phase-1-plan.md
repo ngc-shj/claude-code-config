@@ -41,6 +41,7 @@ Ensure the following sections are included for review expert agents to evaluate.
   - Type: `config-only` / `library` / `CLI tool` / `web app` / `service` / `mixed`
   - Test infrastructure: `none` / `unit tests only` / `unit + integration` / `+E2E` / `+CI/CD`
   - **Verification environment constraints**: enumerate runtime / manual-test environment limits that block end-to-end verification. Examples (illustrative, not exhaustive — declare any limit that prevents a contract's manual-test path from running): paid-tier-only platform APIs a free developer account cannot exercise, external services unavailable in local dev, hardware-attestation paths that require physical devices, cross-tenant isolation tests that require multiple billing accounts, region-pinned services that require a specific cloud region. Phase 1 reviewers MUST cross-reference each contract's manual-test plan against this list and explicitly classify each path as `verifiable-local` / `verifiable-CI` / `blocked-deferred`. A `blocked-deferred` path requires an Anti-Deferral cost-justification recorded against the constraint entry — silent omission is not acceptable. Phase 3 cites these entries by ID from its Environment Verification Report.
+  - **Adversary**: who, if anyone, controls the input the change processes and gains by getting past it. `none` is the right answer for a lint, portability check, or other guard over the team's own code written in good faith. Name the **real input corpus** it runs on (e.g. `scripts/**/*.sh`) so reviewers can test findings against it. With `Adversary: none` the control is a best-effort tripwire (R49): size it to the patterns the corpus contains, not to the full grammar of the language it reads.
   - When type is `config-only` or test infrastructure is `none`, experts MUST NOT raise Major/Critical findings recommending the addition of automated tests — such recommendations are downgraded to Minor informational notes only. This prevents repeated friction from over-engineered test suggestions in repos that have no automated test framework.
 - **Objective**: What to achieve
 - **Requirements**: Functional and non-functional requirements
@@ -116,7 +117,7 @@ Scope: [In-scope items for this expert]
 Out of scope: [Out-of-scope items for this expert]
 
 Project context:
-[Project type and test infrastructure declared in the plan, e.g., "config-only repo, no CI/CD"]
+[Project type, test infrastructure, adversary, and real input corpus declared in the plan, e.g., "config-only repo, no CI/CD; Adversary: none; corpus: scripts/**/*.sh (53 files)". With no plan, the orchestrator states the adversary and corpus here before Round 1.]
 
 Plan contents:
 [Plan file contents]
@@ -131,6 +132,7 @@ Requirements:
 - For each finding, specify "Severity", "Problem", "Impact", and "Recommended action"
 - Do not duplicate issues already caught by local LLM pre-screening
 - **Project context obligation**: If the project context above is `config-only` or test infrastructure is `none`, do NOT raise Major/Critical findings recommending the addition of automated tests, CI/CD, or test framework setup. Such recommendations are downgraded to Minor informational notes only. Recommending the introduction of a unit-test framework or CI pipeline for a config-only repo that has none is over-engineering and wastes review rounds.
+- **Proportionality obligation**: rate a finding by the inputs this code actually receives. When the project context declares `Adversary: none`, a finding whose only trigger is input crafted to slip past the check (quoting, nesting, or encoding no real input uses) is Minor at most, and it MUST end with `instance: <corpus file:line>` or `instance: none` from a grep of the declared corpus. A heuristic that misses contrived input is working as designed; recommending a fuller parser or emulator for it is over-engineering.
 - If there are no findings, explicitly state "No findings"
 - After your findings and the Recurring Issue Check, append a machine-readable index of your findings as a fenced json code block: a JSON array with one element per finding — {"id": "F1", "severity": "Critical"|"Major"|"Minor", "title": "<short title>", "file": <"path" or null>, "line": <number or null>, "adjacent": <true|false>, "escalate": <true|false|null>} — or [] when you report "No findings". `file` is null when the finding has no concrete source-file target (typical for plan-prose findings). `escalate`: false = Critical finding assessed and not escalated (Security expert), true = escalation requested, null = not applicable (non-Critical finding, or non-Security expert). The prose finding remains authoritative; the index is a merge/tracking aid and must list exactly the findings your prose reports (no extras, no omissions).
 
@@ -177,6 +179,9 @@ Review the changes made since the last round from a [perspective] perspective.
 Scope: [In-scope items for this expert]
 Out of scope: [Out-of-scope items for this expert]
 
+Project context:
+[Same as Round 1, including adversary and corpus]
+
 Changes since last round:
 [Diff or description of changes]
 
@@ -189,6 +194,7 @@ Requirements:
 - Report any previously overlooked issues within your scope
 - Flag out-of-scope issues with potential impact as: [Adjacent] Severity: Problem — this may overlap with [other expert]'s scope
 - Classify each finding by severity using YOUR expert-specific criteria
+- **Proportionality obligation**: rate a finding by the inputs this code actually receives. When the project context declares `Adversary: none`, a finding whose only trigger is input crafted to slip past the check (quoting, nesting, or encoding no real input uses) is Minor at most, and it MUST end with `instance: <corpus file:line>` or `instance: none` from a grep of the declared corpus. A heuristic that misses contrived input is working as designed; recommending a fuller parser or emulator for it is over-engineering.
 - If there are no findings, explicitly state "No findings"
 - After your findings and the Recurring Issue Check, append a machine-readable index of your findings as a fenced json code block: a JSON array with one element per finding — {"id": "F1", "severity": "Critical"|"Major"|"Minor", "title": "<short title>", "file": <"path" or null>, "line": <number or null>, "adjacent": <true|false>, "escalate": <true|false|null>} — or [] when you report "No findings". `file` is null when the finding has no concrete source-file target (typical for plan-prose findings). `escalate`: false = Critical finding assessed and not escalated (Security expert), true = escalation requested, null = not applicable (non-Critical finding, or non-Security expert). The prose finding remains authoritative; the index is a merge/tracking aid and must list exactly the findings your prose reports (no extras, no omissions).
 
