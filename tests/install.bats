@@ -456,3 +456,13 @@ EOF
   [ "$status" -ne 0 ]
   [ ! -f "$TEST_HOME/.claude/profiles/broken.json" ]
 }
+
+@test "settings: git branch -D asks instead of being denied" {
+  # A deny rule refuses even after the user approves in chat, so the agent
+  # can only hand the command back to the user. Force-deleting a branch is
+  # recoverable from the reflog and the remote; it needs a prompt, not a wall.
+  run jq -e '.permissions.deny | index("Bash(git branch -D *)") == null' "$REPO_DIR/settings.json"
+  [ "$status" -eq 0 ]
+  run jq -e '.permissions.ask | index("Bash(git branch -D *)") != null' "$REPO_DIR/settings.json"
+  [ "$status" -eq 0 ]
+}

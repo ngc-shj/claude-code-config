@@ -20,7 +20,6 @@
       "Bash(git clean -fd*)",
       "Bash(git clean -fx*)",
       "Bash(git checkout -- .)",
-      "Bash(git branch -D *)",
       "Bash(> *)",
       "Bash(curl * -d *)",
       "Bash(curl * --data*)",
@@ -177,6 +176,7 @@
     "ask": [
       "WebFetch(domain:raw.githubusercontent.com)",
       "Bash(git push*)",
+      "Bash(git branch -D *)",
       "Bash(git stash drop*)",
       "Bash(git stash clear*)",
       "Bash(gh pr merge*)",

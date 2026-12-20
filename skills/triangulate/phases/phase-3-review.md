@@ -102,7 +102,7 @@ Scope: [In-scope items for this expert]
 Out of scope: [Out-of-scope items for this expert]
 
 Project context:
-[Project type and test infrastructure declared in the plan, e.g., "config-only repo, no CI/CD"]
+[Project type, test infrastructure, adversary, and real input corpus declared in the plan, e.g., "config-only repo, no CI/CD; Adversary: none; corpus: scripts/**/*.sh (53 files)". With no plan, the orchestrator states the adversary and corpus here before Round 1.]
 
 Finalized plan:
 [Plan contents]
@@ -160,6 +160,7 @@ Requirements:
 - Cross-check the plan's "Implementation Checklist" section against the git diff. Report any file listed in the checklist that does not appear in the diff as a finding
 - **Project context obligation**: If the project context above is `config-only` or test infrastructure is `none`, do NOT raise Major/Critical findings recommending the addition of automated tests, CI/CD, or test framework setup. Such recommendations are downgraded to Minor informational notes only. Recommending the introduction of a unit-test framework or CI pipeline for a config-only repo that has none is over-engineering and wastes review rounds.
 - **Pre-existing-in-changed-file rule**: Any pre-existing bug in a file that appears in `git diff main...HEAD` (even with a one-line edit) is IN SCOPE. Do not skip such findings as "pre-existing" — flag them with severity based on impact.
+- **Proportionality obligation**: rate a finding by the inputs this code actually receives. When the project context declares `Adversary: none`, a finding whose only trigger is input crafted to slip past the check (quoting, nesting, or encoding no real input uses) is Minor at most, and it MUST end with `instance: <corpus file:line>` or `instance: none` from a grep of the declared corpus. A heuristic that misses contrived input is working as designed; recommending a fuller parser or emulator for it is over-engineering.
 - If there are no findings, explicitly state "No findings"
 - After your findings and the Recurring Issue Check, append a machine-readable index of your findings as a fenced json code block: a JSON array with one element per finding — {"id": "F1", "severity": "Critical"|"Major"|"Minor", "title": "<short title>", "file": <"path" or null>, "line": <number or null>, "adjacent": <true|false>, "escalate": <true|false|null>} — or [] when you report "No findings". `file` is null when the finding has no concrete source-file target (typical for plan-prose findings). `escalate`: false = Critical finding assessed and not escalated (Security expert), true = escalation requested, null = not applicable (non-Critical finding, or non-Security expert). The prose finding remains authoritative; the index is a merge/tracking aid and must list exactly the findings your prose reports (no extras, no omissions).
 
@@ -217,6 +218,9 @@ Review the fixes made since the last round from a [perspective] perspective.
 Scope: [In-scope items for this expert]
 Out of scope: [Out-of-scope items for this expert]
 
+Project context:
+[Same as Round 1, including adversary and corpus]
+
 Changes since last round (diff):
 [git diff of fixes]
 
@@ -235,6 +239,7 @@ Requirements:
 - For each finding, specify file name, line number, severity, problem, and recommended fix. Every recommended fix for a Critical/Major finding must satisfy the Remedy Floor (Common Rules) — extract that section once per review with `awk '/^### Remedy Floor/,/^### Anti-Deferral/' skills/triangulate/common-rules.md`; anchored row extraction never surfaces it
 - Indicate status from previous round (resolved, new, continuing)
 - **Fix-induced boundary-widening check (R43, all experts)**: for each fix in this round's diff, compare every security-boundary predicate it touches (delivery/broadcast scope, origin/frame/tenant gate, allowlist entry, permission/entitlement scope, input-acceptance predicate) against the PREVIOUS round's state — not only against main — and flag any widening, including reverts of an earlier round's tightening made to restore functionality. Evaluate per R43: widening that delivers credentials/secrets/privileged operations to added recipients is Critical. **Include handler-RESIDENCY changes in this diff, not only send-site predicates**: making a listener resident in more contexts (all frames/windows/processes rather than one) widens a broadcast's recipient set with no diff at any send site, so a send-site-only comparison reports no change. Review recipient scope as an axis distinct from sender authenticity — an authenticity gate proves where a message came FROM and bounds nothing about who receives it, and treating the two as one is how this widening gets cleared on review. A sibling path safely sharing the same broadcast is not precedent when its safety rests on a payload-carried allowlist each recipient self-verifies and the payload class under review admits no such per-recipient gate. **A fix that touches no predicate can still widen** (R43 incidental-denial sub-clause): when a fix makes a previously failing path succeed, list what the old failure refused and name the deliberate control that refuses each now; when a fix removes a check as redundant, list the side effects between its position and the surviving check's.
+- **Proportionality obligation**: rate a finding by the inputs this code actually receives. When the project context declares `Adversary: none`, a finding whose only trigger is input crafted to slip past the check (quoting, nesting, or encoding no real input uses) is Minor at most, and it MUST end with `instance: <corpus file:line>` or `instance: none` from a grep of the declared corpus. A heuristic that misses contrived input is working as designed; recommending a fuller parser or emulator for it is over-engineering.
 - If there are no findings, explicitly state "No findings"
 - After your findings and the Recurring Issue Check, append a machine-readable index of your findings as a fenced json code block: a JSON array with one element per finding — {"id": "F1", "severity": "Critical"|"Major"|"Minor", "title": "<short title>", "file": <"path" or null>, "line": <number or null>, "adjacent": <true|false>, "escalate": <true|false|null>} — or [] when you report "No findings". `file` is null when the finding has no concrete source-file target (typical for plan-prose findings). `escalate`: false = Critical finding assessed and not escalated (Security expert), true = escalation requested, null = not applicable (non-Critical finding, or non-Security expert). The prose finding remains authoritative; the index is a merge/tracking aid and must list exactly the findings your prose reports (no extras, no omissions).
 
@@ -473,7 +478,7 @@ The orchestrator reviews and applies the drafted entry via the Edit tool. Set `$
 
 ### Step 3-8: Termination Check
 
-End the loop when all agents return "No findings", or the maximum of **10 rounds** is reached.
+End the loop when all agents return "No findings", the **real-instance exit** below fires, or the maximum of **10 rounds** is reached.
 
 **Convergence condition for an expanding class (R42 ①b escalation) — mutation-verified CI guard required.** When an R42 class-membership derivation has had its member-set **expand two or more times** across rounds (the accretion signature clause ①b warns about — 1→5→6→10→17 is the canonical case), "all experts return No findings" is NO LONGER a sufficient stop condition on its own. A member-set that grew by accretion is evidence the class boundary was never derived from the true primitive, so the next silently-missed member is likely still unwritten — human review has already demonstrated it cannot see the whole class. The class is only closed when a **mutation-verified CI guard** over the class is green:
 
@@ -500,6 +505,16 @@ Justification: every finding scoped within Round n-1 fix range, inline minor, no
 ```
 
 If ANY condition fails for ANY finding, return to Step 3-3 for a normal Round n+1.
+
+**Real-instance exit** (`Adversary: none` only): end the loop after any round from Round 2 on in which every new finding is marked `instance: none`. Reviewers can always construct one more edge case for a heuristic, so "all agents return No findings" never arrives for one, and each further round grows the code to handle input nobody writes. Do not fix those findings: list them as known bypasses under the control's tripwire entry, commit what is done, and go to Step 3-9. Record it in the Resolution Status section:
+
+```
+## Real-instance exit — Round n
+Corpus: [glob] — grep: [command]
+- [F-XX] [problem summary] — instance: none
+```
+
+Whenever this step surfaces a stop decision to the user — this exit, the loop limit below, or a proposal to stop early — launch no further round until the user answers.
 
 If the loop limit is reached with unresolved findings:
 ```

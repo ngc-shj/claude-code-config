@@ -199,7 +199,7 @@ PY
 
 @test "arms disagreeing on which indices completed is refused" {
   build 12 1 4
-  sed -i '0,/^7\tN\tcomplete/s//7\tN\tvoid\tlost/' "$R24/reviews.tsv"
+  perl -i -pe '$n += s/^7\tN\tcomplete/7\tN\tvoid\tlost/ unless $n' "$R24/reviews.tsv"
   run_measure
   [ "$status" -ne 0 ]
   [[ "$output" == *"arms disagree"* ]]
@@ -207,7 +207,7 @@ PY
 
 @test "a manifest missing a registered index x arm pair is refused" {
   build 12 1 4
-  sed -i '/^4\tN\t/d' "$R24/reviews.tsv"
+  perl -i -ne 'print unless /^4\tN\t/' "$R24/reviews.tsv"
   run_measure
   [ "$status" -ne 0 ]
   [[ "$output" == *"expected all 24 registered"* ]]
@@ -215,7 +215,7 @@ PY
 
 @test "a void index with no recorded cause is refused" {
   build 11 1 4
-  sed -i 's/^12\tW\tvoid\tsynthetic/12\tW\tvoid\t/' "$R24/reviews.tsv"
+  perl -i -pe 's/^12\tW\tvoid\tsynthetic/12\tW\tvoid\t/' "$R24/reviews.tsv"
   run_measure
   [ "$status" -ne 0 ]
   [[ "$output" == *"void with no cause"* ]]
@@ -420,7 +420,7 @@ PY
   build 12 1 4
   mkdir -p "$R24/bridge"
   printf 'cluster_id\tverdict\n' > "$R24/bridge/panel-1.tsv"
-  sed -i '2s/^[A-Za-z0-9-]*/DELIVERY-01/' "$R24/bridge-sample.tsv"
+  perl -i -pe 's/^[A-Za-z0-9-]*/DELIVERY-01/ if $. == 2' "$R24/bridge-sample.tsv"
   run_measure --bridge
   [ "$status" -ne 0 ]
   [[ "$output" == *"no longer matches"* ]]
@@ -432,7 +432,7 @@ PY
   build 12 1 4
   mkdir -p "$R24/bridge"
   printf 'cluster_id\tverdict\n' > "$R24/bridge/panel-1.tsv"
-  sed -i '2s/\treal$/\twrong/' "$R24/bridge-sample.tsv"
+  perl -i -pe 's/\treal$/\twrong/ if $. == 2' "$R24/bridge-sample.tsv"
   run diff "$R24/bridge-sample.tsv" "$RP/round-24/bridge-sample.tsv"
   [ "$status" -eq 1 ]
   [ "$(printf '%s\n' "$output" | grep -c '^[<>]')" -eq 2 ]
