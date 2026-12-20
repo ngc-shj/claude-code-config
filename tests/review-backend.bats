@@ -17,6 +17,9 @@ setup() {
 }
 
 # A stub that appends "<name> <args>" and its stdin to $CAPTURE, then emits $2.
+# codex inherits the caller's stdin, so its stub's `cat` blocks forever when that
+# stdin is an open pipe (an agent's background shell). The codex runs below
+# redirect from /dev/null to stay hermetic.
 make_stub() {
   local name="$1" stdout="${2:-}"
   cat > "$STUB_DIR/$name" <<EOF
@@ -34,21 +37,21 @@ EOF
 
 @test "run codex: maps base:<branch> to 'codex review --base <branch>'" {
   make_stub codex
-  run bash "$SCRIPT" run codex base:main
+  run bash "$SCRIPT" run codex base:main </dev/null
   [ "$status" -eq 0 ]
   grep -q "codex ARGS: review --base main" "$CAPTURE"
 }
 
 @test "run codex: maps commit:<sha> to 'codex review --commit <sha>'" {
   make_stub codex
-  run bash "$SCRIPT" run codex commit:abc123
+  run bash "$SCRIPT" run codex commit:abc123 </dev/null
   [ "$status" -eq 0 ]
   grep -q "codex ARGS: review --commit abc123" "$CAPTURE"
 }
 
 @test "run codex: --adversarial injects an approach-challenging prompt plus focus" {
   make_stub codex
-  run bash "$SCRIPT" run codex uncommitted "auth path" --adversarial
+  run bash "$SCRIPT" run codex uncommitted "auth path" --adversarial </dev/null
   [ "$status" -eq 0 ]
   grep -q "Adversarial review" "$CAPTURE"
   grep -q "auth path" "$CAPTURE"
@@ -56,7 +59,7 @@ EOF
 
 @test "run codex: flag order is irrelevant (--adversarial before focus)" {
   make_stub codex
-  run bash "$SCRIPT" run codex uncommitted --adversarial "auth path"
+  run bash "$SCRIPT" run codex uncommitted --adversarial "auth path" </dev/null
   [ "$status" -eq 0 ]
   grep -q "Adversarial review" "$CAPTURE"
   grep -q "auth path" "$CAPTURE"
@@ -76,7 +79,7 @@ EOF
 
 @test "run codex backend-only (scope omitted) does not leak backend name as focus" {
   make_stub codex
-  run bash "$SCRIPT" run codex
+  run bash "$SCRIPT" run codex </dev/null
   [ "$status" -eq 0 ]
   # scope defaults to uncommitted; no stray 'codex' should appear as a prompt arg
   grep -q "codex ARGS: review --uncommitted" "$CAPTURE"
@@ -89,7 +92,7 @@ EOF
 
 @test "run codex: flag-shaped base ref is rejected" {
   make_stub codex
-  run bash "$SCRIPT" run codex "base:--evil"
+  run bash "$SCRIPT" run codex "base:--evil" </dev/null
   [ "$status" -eq 1 ]
   [[ "$output" == *"Invalid base ref"* ]]
 }
