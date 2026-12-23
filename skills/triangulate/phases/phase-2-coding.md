@@ -388,7 +388,10 @@ fi
 # the previous release through the window: a backfill run before old
 # writers stop misses their rows, a constraint the old code needs is
 # dropped only in the contract step, and every writer of old rows under a
-# `NOT VALID` constraint is listed. After the last base merge, re-check the
+# `NOT VALID` constraint is listed. A trigger enforcing a transition-driven
+# invariant ships with a backfill of rows already violating it, under a
+# source-table lock taken before the backfill and held until commit. After
+# the last base merge, re-check the
 # apply order of the branch's migrations. The R24 pre-step below covers only
 # the applied-migration edit clause.
 

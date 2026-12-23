@@ -49,5 +49,4 @@ R45	no-inspector
 R46	no-inspector
 R55	no-inspector
 R57	no-inspector
-RS5	inspector
 RT6	inspector
