@@ -203,7 +203,8 @@ introduced.
   mechanism. A trigger with transactional DDL keeps the lock form, with the pin extended to
   five properties including the timeout. A trigger whose DDL commits implicitly, and an
   application listener, use install-first, then backfill from a fresh primary snapshot
-  after the enforcement is live everywhere, and the freshness is pinned. The row, template
+  after the enforcement is live everywhere (Round 3 correction: only the ordering is pinnable,
+  freshness is a stated precondition, and the listener case was restructured). The row, template
   line and phase-2 mirror carry the same split.
 ### N3 / T12 RS5
 - Action: the expected value is used downstream after a match. The refused case-variant
@@ -228,3 +229,114 @@ introduced.
 
 Gates after fixes: `check-rule-sync.sh skills/triangulate` exit 0 (Subject: this repo's
 tree), digest regenerated, `bats tests/` 1460/1460 exit 0.
+
+---
+
+# Round 3
+Date: 2026-12-23
+Review round: 3 (incremental, `git diff 4790422..1bec613`). All three reports arrived
+before any fix was applied.
+
+## Changes from Previous Round
+Round 2 fixes resolved N3–N6, F-N4, F-N5 and T8–T13. Both Round 3 Majors sat inside the
+listener extension that Round 2 added to R24, so the rounds were seeding their own
+findings. The fix therefore does not add listener-specific machinery. It routes the
+listener case to R24's existing mixed-version-window clause (a) and adds the one obligation
+that clause lacks: enumerate the writers that bypass the hook.
+
+## Findings
+- FN-R3-1 [Major] (functionality) R24 template line: the N/A answer "no schema/migration
+  changes" let a listener-only diff skip the backfill.
+- S-R3-1 [Major] (security) R24: "after the rollout has reached every instance" does not
+  drain previous-release writers (draining instances, separate workers, queued jobs), and a
+  rollback reopens the window.
+- S-R3-2 [Minor] (security) R24: writers that bypass the listener (bulk paths, other
+  services, SQL scripts) were not enumerated.
+- FN-R3-2 [Minor] (functionality) R24 (ii): application hooks matched neither branch.
+- FN-R3-3 [Minor] (functionality) R43: "migrations run outside a transaction" was dropped
+  from the trigger-first case.
+- FN-R3-4 / S-R3-3 [Minor] R49: the search carve-out was missing from the row, template
+  and phase-1 text, overlapped "choose among candidates", and ignored multi-target search.
+- T15 [Minor] (testing) R24: "fresh primary snapshot" cannot be pinned from text or a test
+  database.
+- T16 [Minor] (testing) R24: "lock timeout is set" passes with a zero or default timeout, or
+  a `SET LOCAL` outside the transaction.
+- T17 [Minor] (testing) RS5: "remove the check and the swap decrypts" is false when the
+  expected value is in the AAD, which N3 now requires.
+- T18 [Minor] (testing) Baseline wording still said "have a detector", contradicting
+  folding.md.
+
+## Recurring Issue Check
+- Functionality: R24 FN-R3-1..3; R43 FN-R3-3; R49 FN-R3-4; R29 checked (17/76, (g)/(h)
+  citation, RT3 caveat reproduce).
+- Security: R24 S-R3-1, S-R3-2; R49 S-R3-3; RS5, RS6, R58 checked; R43 checked (no
+  narrowing found by security); RS4 checked (no leakage).
+- Testing: RT7 T15, T17; RT9 T18; RT10 pairing checked; RT1 checked; remaining RT N/A.
+
+## Resolution Status
+### S-R3-1 / S-R3-2 / FN-R3-2 / FN-R3-3 / T15 / T16 R24
+- Action: (ii) now has three cases.
+  - Trigger with transactional DDL: the lock form, with a finite non-zero timeout in effect
+    inside the transaction.
+  - Trigger where DDL commits implicitly or the migration runs outside a transaction:
+    create the trigger first, then backfill. The ordering is pinned and the fresh primary
+    snapshot is a stated precondition.
+  - Application hook or listener: routed to mixed-version window (a). Enumerate every writer
+    of the table, re-run the backfill after previous-release writers drain and after any
+    rollback, and list bypassing writers as uncovered.
+- The row, template line (including the N/A answer for FN-R3-1) and the phase-2 mirror carry
+  the same three cases.
+### FN-R3-4 / S-R3-3 R49
+- Action: "write, determine, or freely choose". A value the adversary can only search for
+  holds only if the search is infeasible, counting compared bits less log2 of the values a
+  match may hit. This is stated in the detail, row, template line and phase-1 mirror.
+### T17 RS5
+- Action: refusal is attributed by the named error rather than the primitive's. Removing
+  the check yields the primitive's error, or a decrypt where the binding is not in the AAD.
+### T18 baseline
+- Action: wording now matches folding.md ("carry a **Mechanical detection paragraph";
+  RT3 caveat).
+
+# Round 4 (scope: the round-3 diff only)
+
+## Findings
+- S-R4-1 [Major] (security) R49 (3): replacing "choose among candidates" with "freely
+  choose" let an adversary who selects a value already known to match (another user's
+  published key) read as "searching", so the bit-count carve-out passed a zero-search match.
+- S-R4-2 [Major] (security) R24 hook/listener: "re-run the backfill after any rollback" runs
+  while the rolled-back release still serves, so everything it writes until the next
+  roll-forward drains it escapes.
+- FN-R4-1 [Minor] (functionality) R24 row and template named only "a trigger without
+  transactional DDL"; the detail and phase-2 also cover a migration run outside a transaction.
+- FN-R4-2 [Minor] (functionality) R24 hook branch dropped the fresh-primary-snapshot
+  requirement for the re-run, and pointed at (a), which is scoped to migrate-first, then
+  said "whatever the deploy order".
+- FN-R4-3 / S-R4-3 [Minor] R24 row filed the hook case under "close the install window"
+  although the detail says there is none; row, template and phase-2 omitted the
+  enforce-in-the-database alternative, and phase-2 the bypassing-writer listing.
+- FN-R4-4 [Minor] (functionality) R49 row: "a value … holds" — the control holds, not the
+  value.
+- Testing: no findings; check-rule-sync OK; the 17/76 count and the RT3 caveat reproduce.
+
+## Recurring Issue Check
+- Functionality: R24 FN-R4-1..3; R49 FN-R4-4; R29 checked.
+- Security: R49 S-R4-1; R24 S-R4-2, S-R4-3; RS5 checked (no findings).
+- Testing: RT7 checked (RS5 swap and case-variant tests not vacuous); RT9 checked.
+
+## Resolution Status
+### S-R4-1 / FN-R4-4 R49
+- Action: "write, determine, or choose — freely, or by selecting a value already known to
+  match"; the carve-out applies only where the adversary knows no matching value. Detail,
+  row (subject fixed to "a control over a value"), template line and phase-1 mirror.
+### S-R4-2 / FN-R4-1..3 / S-R4-3 R24
+- Action: the re-run comes after previous-release writers drain and again after each
+  roll-forward that follows a rollback, from a fresh primary snapshot. The hook branch
+  describes the exposure as (a)'s under either deploy order instead of pointing at (a). Row
+  and template name the untransacted case, say the hook has no install point, and carry the
+  database-enforcement alternative and the bypassing-writer listing; phase-2 likewise.
+
+## Termination note
+S-R4-1 reverts a round-3 wording change (round 3 had dropped "choose among candidates" as
+overlapping). Rounds 3 and 4 found defects in the previous round's fix text rather than in
+the fold; round 4 added no new clause, only restored and re-scoped wording. Review stops
+here with no open Critical or Major.
