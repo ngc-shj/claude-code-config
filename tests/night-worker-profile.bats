@@ -42,5 +42,12 @@ denies() { jq -e --arg r "$1" '.permissions.deny | index($r)' "$PROFILE" >/dev/n
 
 @test "night-worker: writes are confined to the work area and tool caches" {
   [ "$(jq -c '.sandbox.filesystem.allowWrite' "$PROFILE")" = '["~/my-agent-work","~/.npm","~/.cache"]' ]
-  [ "$(jq -c '.permissions.allow' "$PROFILE")" = '["Read(~/my-agent-work/**)","Edit(~/my-agent-work/**)"]' ]
+  [ "$(jq -c '.permissions.allow' "$PROFILE")" = '["Read(~/my-agent-work/**)","Edit(~/my-agent-work/**)","Bash"]' ]
+}
+
+@test "night-worker: commands run whatever their shape, so the sandbox is what confines them" {
+  # dontAsk refuses what Claude Code cannot parse (a for loop, a heredoc) even
+  # sandboxed; with Bash allowed, the sandbox and the deny patterns decide.
+  jq -e '.permissions.allow | index("Bash")' "$PROFILE" >/dev/null
+  [ "$(jq -r '.sandbox.autoAllowBashIfSandboxed' "$PROFILE")" = "true" ]
 }

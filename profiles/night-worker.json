@@ -1,10 +1,11 @@
 {
-  "$comment": "Unattended worker for my-agent's night shift: claude -p --settings ~/.claude/profiles/night-worker.json --permission-mode dontAsk --permission-prompts none --strict-mcp-config, started in a git worktree under ~/my-agent-work. It edits and tests there and nothing else: no push, no GitHub, no ssh, no web, no credentials. Lists merge with ~/.claude/settings.json and deny wins, so this file can only narrow what the global settings allow.",
+  "$comment": "Unattended worker for my-agent's night shift: claude -p --settings ~/.claude/profiles/night-worker.json --permission-mode dontAsk --permission-prompts none --strict-mcp-config, started in a git worktree under ~/my-agent-work. It edits and tests there and nothing else: no push, no GitHub, no ssh, no web, no credentials. Lists merge with ~/.claude/settings.json and deny wins. Bash is allowed outright because the sandbox, not the command patterns, is the boundary: dontAsk refuses every command Claude Code cannot parse (a for loop, most heredocs) even when sandboxed, which stopped ordinary work, while writes outside ~/my-agent-work and .git, reads of credentials and the network are refused by the OS whatever the command; the deny patterns still match inside loops.",
   "permissions": {
     "defaultMode": "dontAsk",
     "allow": [
       "Read(~/my-agent-work/**)",
-      "Edit(~/my-agent-work/**)"
+      "Edit(~/my-agent-work/**)",
+      "Bash"
     ],
     "deny": [
       "Edit(~/my-agent-work/**/.git/**)",
