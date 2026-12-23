@@ -198,12 +198,11 @@ partition reports.
 - R49 (3) → `phases/phase-1-plan.md`, beside the Control class field: when the plan names
   an adversary, it lists each allow/skip branch's inputs and their writers.
 - R24 → `phases/phase-2-coding.md` R24 manual check.
-- R39, R48, RS5, RS6: not ported to test-gen. Their test prescriptions (a spy on the
-  primitive's argument, the server's real classifier fed the client's body, a paired swap
-  test, one fixture per control class plus must-survive text) are specific to one kind of
-  production code each, and test-gen's obligations are framework- and domain-agnostic
-  generation rules; a reviewer applying the rule is where the prescription fires. RT7 (h)
-  was ported because it governs every mutation claim test-gen makes.
+- R39, R48, RS5, RS6: not ported to test-gen. Each test prescription depends on knowing
+  which production primitive receives the secret, which server classifier owns the
+  verdict, or which value is the binding context. That is a design fact the reviewer reads
+  off the code and the plan, and test-gen does not have it when it generates a test. RT7 (h)
+  was ported because it governs every mutation claim test-gen makes, whatever the code.
 
 ## Detection hooks
 

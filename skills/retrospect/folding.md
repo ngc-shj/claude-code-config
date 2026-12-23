@@ -96,8 +96,10 @@ For each `Extends-<id>`, walk this list and record the outcome of every item, in
        skills/triangulate/rule-details/<ID>.md 2>/dev/null
      ```
 
-     Across the whole set 17 rules of 76 have a detector anywhere (2026-12-23 count). Assume `no-inspector`
-     and check, rather than reading silence as coverage.
+     Across the whole set 17 rules of 76 carry a `**Mechanical detection` paragraph
+     anywhere (2026-12-23 count); RT3 shares R2's hook without one, so read the row,
+     not only the grep. Assume `no-inspector` and check, rather than reading silence
+     as coverage.
 
 Then run §2 step 1's FIRST TWO bullets (the table row, and the `rule-details/<ID>.md`
 pointer and identity) and §2 step 7 (digest regeneration). Any phase-file edit item 6

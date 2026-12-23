@@ -388,12 +388,15 @@ fi
 # the previous release through the window: a backfill run before old
 # writers stop misses their rows, a constraint the old code needs is
 # dropped only in the contract step, and every writer of old rows under a
-# `NOT VALID` constraint is listed. A database trigger enforcing a
-# transition-driven invariant ships with a backfill of rows already
-# violating it, under a writer-conflicting source-table lock taken before
-# the backfill and held until commit in one transaction; a test pins the
-# lock's table, mode, position and transaction boundary, and a row not in
-# violation stays untouched. After the last base merge, re-check the
+# `NOT VALID` constraint is listed. Enforcement acting on transitions (a
+# trigger, hook, or listener) ships with an idempotent backfill of rows
+# already violating it, and a row not in violation stays untouched. Close
+# the install window: for a trigger with transactional DDL, a
+# writer-conflicting source-table lock taken before the backfill and held
+# until commit in one transaction (pin its table, mode, timeout, position
+# and transaction boundary); where DDL commits implicitly, and for a listener,
+# install first and backfill from a fresh primary snapshot once the
+# enforcement is live everywhere. After the last base merge, re-check the
 # apply order of the branch's migrations. The R24 pre-step below covers only
 # the applied-migration edit clause.
 

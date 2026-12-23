@@ -146,3 +146,85 @@ N/A — no environment constraints declared (no plan; rule-text-only change).
   have a detector anywhere. Updated in `rule-row-baseline.txt` and `skills/retrospect/folding.md`
   (dated). The 0.39% / 49-of-74 sentence in folding.md is a dated measurement of an earlier
   run and is left as recorded.
+
+Correction (Round 2): the T1/S6/F2 entry above overstated the sync. The phase-2 mirror
+lacked the trigger-first form and the row lacked "one transaction". Both are fixed below.
+
+---
+
+# Round 2
+Date: 2026-12-23
+Review round: 2 (incremental, `git diff ffb17a5..4790422`). All three reports arrived
+before any fix was applied.
+
+## Changes from Previous Round
+Round 1 fixes resolved S1–S8, T1–T7 and F1, F3, F5, F6. F2 and F4 continued. Most new
+findings are inside the Round 1 fix text, and one is an R43 narrowing that the fix itself
+introduced.
+
+## Findings
+- N1 [Major] (functionality and security, converged) R24: narrowing to "database trigger"
+  dropped the backfill obligation for hook- and listener-installed enforcement. Only the
+  lock was trigger-specific (R43: an obligation dropped).
+- N2 [Minor] (security) R24 trigger-first form was asserted safe without its conditions:
+  open writers drained, a fresh primary snapshot, the backfill idempotent and required for
+  completion.
+- N3 [Minor] (security) RS5: after a canonical-form match, use the expected value downstream.
+- N4 [Minor] (security; functionality N6) RS6: lone surrogates from surrogate-escaping
+  decoders bypass the code-point set. The row dropped the invalid-UTF-8 case.
+- N5 [Minor] (security; functionality N2; testing T9) the phase-2 R24 mirror lacked the
+  trigger-first form.
+- N6 [Minor] (security) R49: "determine" misses grinding a truncated fingerprint.
+- F-N3 [Minor] (functionality) R49: the phase-1 mirror lacked "determine". The row dropped
+  "any part of".
+- F-N4 [Minor] (functionality) the cross-port reason contradicted test-gen obligations 13 and 18.
+- F-N5 / T13 [Minor] test-gen's scope caveat still cited 16 as (g) only. folding.md had an
+  over-long line.
+- T8 [Minor] R24 pin omitted the lock timeout.
+- T10 [Minor] RS6 recombination fixture could not be constructed at code-point level.
+- T11 [Minor] R48 deny case could be met by a mocked server.
+- T12 [Minor] RS5 refused case-variant lacked the named-error and equality attribution.
+- T14 [Minor] "17 of 76 have a detector" counts the bold token. RT3 shares R2's hook. The
+  baseline copy was undated.
+
+## Recurring Issue Check
+- Functionality: R3 N1–N3; R29 checked (76 / 10 / 17 / "Five further" reproduce), F-N4;
+  R43 N1, N6; R49 F-N3; RT7 checked.
+- Security: RS1–RS3, RS7 N/A; RS4 checked (no leakage); RS5 N3; RS6 N4; R24 N1, N2, N5;
+  R39, R48, R58, RT7 (h) checked; R43 N1, N4; R49 N6.
+- Testing: RT1 T11; RT2, RT5, RT8 checked; RT3, RT4, RT6, RT11 N/A; RT7 T8, T10, T12, T13;
+  RT9 T9, T13; RT10 T11, T12; R29 checked, T14. No bats test pins the figures.
+
+## Resolution Status
+### N1 / N2 / N5 / T8 / T9 R24
+- Action: (i) now applies to every mechanism (trigger, hook, listener). The backfill is
+  idempotent with the enforcement, the change counts as incomplete until the backfill
+  succeeds, and an allow-side row stays untouched. (ii) splits the install window by
+  mechanism. A trigger with transactional DDL keeps the lock form, with the pin extended to
+  five properties including the timeout. A trigger whose DDL commits implicitly, and an
+  application listener, use install-first, then backfill from a fresh primary snapshot
+  after the enforcement is live everywhere, and the freshness is pinned. The row, template
+  line and phase-2 mirror carry the same split.
+### N3 / T12 RS5
+- Action: the expected value is used downstream after a match. The refused case-variant
+  carries the named error and the equality attribution.
+### N4 / T10 RS6
+- Action: lone surrogates are added as escaped bytes. The recombination fixture is named at
+  byte level (lead byte, control, continuation byte). The row says invalid UTF-8 is escaped
+  as bytes.
+### N6 / F-N3 R49
+- Action: the detail, row, template line and phase-1 mirror say "write, determine, or
+  choose among candidates for", with the entropy requirement where the adversary can only
+  search. The row says "any part of whose answer".
+### T11 R48
+- Action: the deny case is refused "by the same real classifier".
+### F-N4 cross-port reason
+- Action: restated as the actual dependency. The prescriptions need design facts (which
+  primitive, which classifier, which binding value) that test-gen lacks at generation time.
+### F-N5 / T13 / T14 figures and cross-references
+- Action: test-gen line 152 cites (g) and (h). The folding.md paragraph is re-wrapped and
+  says "carry a `**Mechanical detection` paragraph", with the RT3 caveat. The baseline
+  copy is dated.
+
+Gates after fixes: `check-rule-sync.sh skills/triangulate` exit 0 (Subject: this repo's
+tree), digest regenerated, `bats tests/` 1460/1460 exit 0.
