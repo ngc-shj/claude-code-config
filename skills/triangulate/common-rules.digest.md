@@ -86,7 +86,7 @@ Also extract a rule's Extended obligations section when the selected row points 
 | RS2 | Rate limiter on new routes | Major |
 | RS3 | Input validation at boundaries | Major; Critical when an unvalidated off-type value can reach a query operator, a credential comparison, an object-merge/assign sink, or a template / HTML-interpolation sink |
 | RS4 | Personal-identifying data in committed artifacts | Critical for secrets or exploitable identity data; Major otherwise |
-| RS5 | Untrusted externally-supplied security parameter without floor/whitelist or expected-value binding | Major (Critical when no transport pinning/TOFU mitigates the MITM vector) |
+| RS5 | Untrusted externally-supplied security parameter without floor/whitelist or expected-value binding | Major (Critical when no transport pinning/TOFU mitigates the MITM vector, or when a binding context is the only control stopping a response from an untrusted server from delivering one secret under another's name) |
 | RS6 | Incomplete sanitization — escape-character ordering, control bytes in line-oriented output | Major (Critical when the unsanitized output crosses into an interpolation/injection sink — SQL, shell, HTML attribute, template) |
 | RS7 | Secret carried through an observable channel | Major; Critical when the sink is readable by another principal or outlives the process |
 | RT1 | Mock-reality divergence | Critical when the divergence hides a security or correctness control; Major otherwise |

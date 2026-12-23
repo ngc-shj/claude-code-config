@@ -32,10 +32,10 @@
 # of text while staying `no-inspector` is the signature of that confusion.
 #
 # What that column does NOT cover: this file lists only over-ceiling rows whose
-# procedure is still inline, so the annotation answers for about a sixth of the
+# procedure is still inline, so the annotation answers for about an eighth of the
 # rule set and is silent for the rest — including every extracted rule, which
 # names its detector in the detail page rather than in the row. Absence from
-# this file is not evidence of a detector. Across the whole set, 16 rules of 74
+# this file is not evidence of a detector. Across the whole set, 17 rules of 76
 # have one anywhere.
 #
 # Format: <rule-id><TAB>inspector|no-inspector   (# comments and blanks ignored)
