@@ -12,9 +12,10 @@ untested_hooks() {
     [ -e "$f" ] && [ "$(basename "$f")" != hook-coverage.bats ] && others+=("$f")
   done
   for f in "$hooks_dir"/*.sh; do
+    [ -e "$f" ] || continue
     b=$(basename "$f" .sh)
     grep -qxF -- "$b" "$tests_dir/untested-hooks.allowlist" && continue
-    grep -lq -- "$b" /dev/null "${others[@]}" 2>/dev/null || echo "$b"
+    grep -lqF -- "$b" /dev/null "${others[@]}" 2>/dev/null || echo "$b"
   done
 }
 
@@ -31,7 +32,7 @@ untested_hooks() {
   while IFS= read -r b; do
     case "$b" in ''|'#'*) continue ;; esac
     [ -f "$REPO_DIR/hooks/$b.sh" ] || { echo "stale allowlist entry: $b"; false; }
-    ! grep -lq -- "$b" "${others[@]}" || { echo "now tested, remove from allowlist: $b"; false; }
+    ! grep -lqF -- "$b" /dev/null "${others[@]}" || { echo "now tested, remove from allowlist: $b"; false; }
   done < "$REPO_DIR/tests/untested-hooks.allowlist"
 }
 
