@@ -33,6 +33,7 @@ run_on() {
 @test "fires Major on a bare python type: ignore" {
   run_on app.py 'x = f()  # type: ignore'
   [[ "$output" == *"[Major] app.py:1"* ]]
+  [[ "$output" == *"type: ignore"* ]]
 }
 
 @test "silent when the suppression carries a reason" {

@@ -41,22 +41,22 @@ run_on() {
 
 @test "silent when the other side is a nullish literal" {
   run_on app.ts 'if (token === null) { fail(); }'
-  [[ "$output" != *"[Critical]"* ]]
+  [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a length check of a credential" {
   run_on app.ts 'if (token.length === expected) { ok(); }'
-  [[ "$output" != *"[Critical]"* ]]
+  [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a comment line" {
   run_on app.ts '// token === expected is wrong'
-  [[ "$output" != *"[Critical]"* ]]
+  [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a non-credential identifier" {
   run_on app.ts 'if (count === limit) { ok(); }'
-  [[ "$output" != *"[Critical]"* ]]
+  [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "ignores non-source files" {
