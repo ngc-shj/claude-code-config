@@ -34,7 +34,7 @@ run_on() {
 }
 
 @test "silent when a constant-time helper is on the line" {
-  run_on app.ts 'if (timingSafeEqual(token, expected)) { ok(); }'
+  run_on app.ts 'if (timingSafeEqual(token, expected) === true && token === expected) { ok(); }'
   [[ "$output" == *"(no candidates found)"* ]]
   [[ "$output" != *"[Critical]"* ]]
 }

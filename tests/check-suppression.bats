@@ -44,12 +44,14 @@ run_on() {
 
 @test "silent when the suppression links an issue" {
   run_on app.py 'x = f()  # noqa: E501 see https://example.com/issue/1'
-  [[ "$output" != *"[Major]"* ]]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a line with no suppression marker" {
   run_on app.ts 'const x = 1;'
-  [[ "$output" != *"[Major]"* ]]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "ignores non-source files" {
