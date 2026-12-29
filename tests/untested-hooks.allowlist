@@ -10,7 +10,5 @@ check-input-validation
 check-markdown-autolinks
 check-migrations
 check-race-vacuous-guard
-check-suppression
-check-timing-safe
 extract-ci-checks
 tri-tmpdir

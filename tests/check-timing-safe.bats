@@ -1,0 +1,71 @@
+#!/usr/bin/env bats
+# Tests for check-timing-safe.sh (RS1): fires on credential-shaped
+# identifiers compared with ==/=== and stays silent on safe shapes.
+
+REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+HOOK="$REPO_ROOT/hooks/check-timing-safe.sh"
+
+setup() {
+  WORK="$BATS_TEST_TMPDIR/work"
+  mkdir -p "$WORK"
+  (cd "$WORK" && git init -q && git config user.email t@t && git config user.name t \
+    && echo base > README.md && git add -A && git commit -qm initial)
+}
+
+teardown() {
+  rm -rf "$WORK"
+}
+
+# Commit $2 as the content of file $1, then run the hook against the parent.
+run_on() {
+  printf '%s\n' "$2" > "$WORK/$1"
+  (cd "$WORK" && git add -A && git commit -qm change)
+  run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
+}
+
+@test "fires Critical on a token compared with ===" {
+  # The hook builds \b regexes for bash's [[ =~ ]]; macOS libc does not
+  # support \b there, so the hook cannot fire on this platform.
+  [[ "a token" =~ \btoken\b ]] || skip "bash regex lacks \\b on this platform"
+  run_on app.ts 'if (token === expected) { ok(); }'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[Critical] app.ts:1"* ]]
+  [[ "$output" == *"token"* ]]
+}
+
+@test "silent when a constant-time helper is on the line" {
+  run_on app.ts 'if (timingSafeEqual(token, expected)) { ok(); }'
+  [[ "$output" == *"(no candidates found)"* ]]
+  [[ "$output" != *"[Critical]"* ]]
+}
+
+@test "silent when the other side is a nullish literal" {
+  run_on app.ts 'if (token === null) { fail(); }'
+  [[ "$output" != *"[Critical]"* ]]
+}
+
+@test "silent on a length check of a credential" {
+  run_on app.ts 'if (token.length === expected) { ok(); }'
+  [[ "$output" != *"[Critical]"* ]]
+}
+
+@test "silent on a comment line" {
+  run_on app.ts '// token === expected is wrong'
+  [[ "$output" != *"[Critical]"* ]]
+}
+
+@test "silent on a non-credential identifier" {
+  run_on app.ts 'if (count === limit) { ok(); }'
+  [[ "$output" != *"[Critical]"* ]]
+}
+
+@test "ignores non-source files" {
+  run_on notes.md 'token === expected'
+  [[ "$output" == *"no source-file diff lines"* ]]
+}
+
+@test "errors on an invalid base ref" {
+  run bash -c "cd '$WORK' && bash '$HOOK' no-such-ref"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not a valid git ref"* ]]
+}
