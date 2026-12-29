@@ -1,0 +1,16 @@
+# Hooks that have no bats test yet. tests/hook-coverage.bats fails for any
+# hook missing from both this list and the tests. Remove a line when its
+# test lands; do not add new hooks here. Kept out of *.bats so the names
+# listed here are not counted as test references.
+build-codebase-fingerprint
+check-deployment-artifact
+check-event-dispatch
+check-hardcoded-reuse
+check-input-validation
+check-markdown-autolinks
+check-migrations
+check-race-vacuous-guard
+check-suppression
+check-timing-safe
+extract-ci-checks
+tri-tmpdir
