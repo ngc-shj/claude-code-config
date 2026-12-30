@@ -152,7 +152,7 @@ while IFS=$'\t' read -r file lineno content; do
   # an equality operator, and the other operand is NOT a nullish /
   # numeric / empty-string literal.
   cred_op_re="\\b${cred}\\b[[:space:]]*(===|!==|==|!=)[[:space:]]*([^=!&|;,) ]+)"
-  op_cred_re="([^=!&|<>] |^)([^=!&|;,( ]+)[[:space:]]*(===|!==|==|!=)[[:space:]]*\\b${cred}\\b"
+  op_cred_re="([^=!&|<>] |[(]|^)([^=!&|;,( ]+)[[:space:]]*(===|!==|==|!=)[[:space:]]*\\b${cred}\\b"
   other=""
   if [[ "$content" =~ $cred_op_re ]]; then
     other="${BASH_REMATCH[2]}"

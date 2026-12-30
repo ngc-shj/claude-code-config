@@ -33,6 +33,13 @@ run_on() {
   [[ "$output" == *"token"* ]]
 }
 
+@test "fires Critical on a credential on the right side after an opening paren" {
+  [[ "a token" =~ \btoken\b ]] || skip "bash regex lacks \\b on this platform"
+  run_on app.ts 'if (expected === token) { ok(); }'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[Critical] app.ts:1"* ]]
+}
+
 @test "silent when a constant-time helper is on the line" {
   run_on app.ts 'if (timingSafeEqual(token, expected) === true && token === expected) { ok(); }'
   [[ "$output" == *"(no candidates found)"* ]]
