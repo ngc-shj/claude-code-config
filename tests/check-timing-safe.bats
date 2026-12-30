@@ -23,10 +23,17 @@ run_on() {
   run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
 }
 
+# The hook builds \b regexes for bash's [[ =~ ]]; macOS libc does not support
+# \b there, so the hook cannot fire on that platform. The pattern has to come
+# from a variable, as in the hook: bash reads a bare \b as the letter b, which
+# matches nowhere and would skip these tests on Linux too.
+needs_word_boundary() {
+  local re='\btoken\b'
+  [[ "a token" =~ $re ]] || skip "bash regex lacks \\b on this platform"
+}
+
 @test "fires Critical on a token compared with ===" {
-  # The hook builds \b regexes for bash's [[ =~ ]]; macOS libc does not
-  # support \b there, so the hook cannot fire on this platform.
-  [[ "a token" =~ \btoken\b ]] || skip "bash regex lacks \\b on this platform"
+  needs_word_boundary
   run_on app.ts 'if (token === expected) { ok(); }'
   [ "$status" -eq 0 ]
   [[ "$output" == *"[Critical] app.ts:1"* ]]
@@ -34,7 +41,7 @@ run_on() {
 }
 
 @test "fires Critical on a credential on the right side after an opening paren" {
-  [[ "a token" =~ \btoken\b ]] || skip "bash regex lacks \\b on this platform"
+  needs_word_boundary
   run_on app.ts 'if (expected === token) { ok(); }'
   [ "$status" -eq 0 ]
   [[ "$output" == *"[Critical] app.ts:1"* ]]
