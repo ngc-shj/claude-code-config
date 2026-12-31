@@ -24,9 +24,10 @@ run_on() {
 }
 
 # The hook builds \b regexes for bash's [[ =~ ]]; macOS libc does not support
-# \b there, so the hook cannot fire on that platform. The pattern has to come
-# from a variable, as in the hook: bash reads a bare \b as the letter b, which
-# matches nowhere and would skip these tests on Linux too.
+# \b there, so the hook cannot fire on that platform, and its silence proves
+# nothing either. The pattern has to come from a variable, as in the hook: bash
+# reads a bare \b as the letter b, which matches nowhere and would skip these
+# tests on Linux too.
 needs_word_boundary() {
   local re='\btoken\b'
   [[ "a token" =~ $re ]] || skip "bash regex lacks \\b on this platform"
@@ -48,27 +49,32 @@ needs_word_boundary() {
 }
 
 @test "silent when a constant-time helper is on the line" {
+  needs_word_boundary
   run_on app.ts 'if (timingSafeEqual(token, expected) === true && token === expected) { ok(); }'
   [[ "$output" == *"(no candidates found)"* ]]
   [[ "$output" != *"[Critical]"* ]]
 }
 
 @test "silent when the other side is a nullish literal" {
+  needs_word_boundary
   run_on app.ts 'if (token === null) { fail(); }'
   [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a length check of a credential" {
-  run_on app.ts 'if (token.length === expected) { ok(); }'
+  needs_word_boundary
+  run_on app.ts 'if (expected.length === token) { ok(); }'
   [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a comment line" {
+  needs_word_boundary
   run_on app.ts '// token === expected is wrong'
   [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a non-credential identifier" {
+  needs_word_boundary
   run_on app.ts 'if (count === limit) { ok(); }'
   [[ "$output" == *"(no candidates found)"* ]]
 }
