@@ -94,12 +94,13 @@
 #     push and DO trigger this gate (the safer-alternative semantics do
 #     not exempt them from pre-PR validation).
 #
-# Timeout: registered at 1800s in settings.json. The hook itself has no
+# Timeout: registered at 3600s in settings.json. The hook itself has no
 # internal timeout — pre-pr.sh aggregate scripts routinely run for minutes
-# (full lint + test + build + repo-specific gates). 1800s is sized for
-# the worst-case full run on a slow machine; a hung script (interactive
-# prompt slipped past </dev/null, network stall) will still wait the full
-# budget. If your project's pre-pr.sh is short, this is overhead-free.
+# (full lint + test + build + repo-specific gates). 3600s is sized for
+# the worst-case full run on a slow machine, twice: a push from a linked
+# worktree gates that tree and the project directory in turn. A hung script
+# (interactive prompt slipped past </dev/null, network stall) will still wait
+# the full budget. If your project's pre-pr.sh is short, this is overhead-free.
 # The registration also carries `onFailure: "block"`: without it Claude Code
 # lets the tool call proceed when a hook times out, so a gate that ran past
 # the budget waved the push through unvalidated.
