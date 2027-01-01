@@ -1165,7 +1165,7 @@ PY
   ln -s /dev/zero "$decl"
 
   # timeout is the hang detector: a blind `cat` on the symlink would read
-  # /dev/zero forever (the hook's real budget is 1800s).
+  # /dev/zero forever (the hook's real budget is 3600s).
   run timeout 30 bash -c 'printf "%s" "$1" | bash "$2"' _ \
     "$(jq -nc '{tool_name:"Bash", tool_input:{command:"git push origin main"}}')" "$SCRIPT"
   [ "$status" -eq 0 ]

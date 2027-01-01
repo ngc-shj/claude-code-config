@@ -277,7 +277,7 @@
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/check-pre-pr.sh",
-            "timeout": 1800,
+            "timeout": 3600,
             "onFailure": "block"
           }
         ]
