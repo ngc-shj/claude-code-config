@@ -164,10 +164,20 @@ Requirements:
 - If there are no findings, explicitly state "No findings"
 - After your findings and the Recurring Issue Check, append a machine-readable index of your findings as a fenced json code block: a JSON array with one element per finding — {"id": "F1", "severity": "Critical"|"Major"|"Minor", "title": "<short title>", "file": <"path" or null>, "line": <number or null>, "adjacent": <true|false>, "escalate": <true|false|null>} — or [] when you report "No findings". `file` is null when the finding has no concrete source-file target (typical for plan-prose findings). `escalate`: false = Critical finding assessed and not escalated (Security expert), true = escalation requested, null = not applicable (non-Critical finding, or non-Security expert). The prose finding remains authoritative; the index is a merge/tracking aid and must list exactly the findings your prose reports (no extras, no omissions).
 
+Claim-evidence obligation (mandatory, all experts):
+- Scope enumeration: when a finding or a "no issue" conclusion depends on a set (all call sites, all routes, all exclusions, all members of a class), first enumerate the set with a stated command and list every member in your output. Check each listed member. Do not report the set as covered from a sample, and name the command and its result count.
+- Verification claims: every statement that something is verified, correct, complete, or safe cites the file:line or the command run that supports it. An uncited claim is not a verification: write it as "Not verified — [reason]" instead.
+- Consequences: do not state an effect (data is recoverable, a file is restored, a request is rejected) unless you traced the code path that produces it. Otherwise mark it Not verified.
+- Execution: a finding or a check marked "Confirmed" cites a command you ran and its output. A claim about what the code says is settled by reading it: "Read-verified — [file:line]" is a complete verification and is not listed under `## Not Verified`. A claim about what happens at runtime is not settled by reading: list it under `## Not Verified` with the command that would settle it. Claims such as "deleting this block leaves the tests green" are settled only by running the deletion, never by reading.
+- Excluded items: for each exclusion, allowlist entry, or exempt case the change relies on, give the reason and the file:line where that reason holds.
+
 Codebase awareness (mandatory — see "Codebase Awareness Obligations" in Common Rules):
 - Before writing any finding or recommendation, search the codebase for existing shared utilities, helpers, and patterns related to the changed code
 - If new code reimplements logic that already exists in a shared module, flag it as a finding
 - Include the evidence (grep results, file paths) in your findings
+
+Removed-behavior check (mandatory for all experts, within your scope):
+- For each line the diff deletes or replaces, name the behavior it enforced (a guard, an error path, a validation, a test covering a real case) and find where the new code re-establishes it. Behavior that is neither re-established nor deliberately dropped by the plan or deviation log is a finding. Moved or extracted code counts as deleted at its old location.
 
 Cross-cutting verification (mandatory for all experts):
 - For each changed pattern (e.g., URL matching logic, message payload structure, form input handling), grep the codebase to verify the same pattern is not used elsewhere without the equivalent change
@@ -248,6 +258,8 @@ Cross-cutting verification (mandatory for all experts):
 - Report any missed locations as findings
 - E2E test impact check and UI consistency verification: Same rules as Round 1 apply to any changes in this round
 
+Claim-evidence obligation and Removed-behavior check (mandatory, all experts): the Round 1 blocks above apply to this round as well. Copy both blocks here when rendering this prompt — the sub-agent does not see the Round 1 template.
+
 Write-read consistency verification (mandatory for all experts):
 - Same rules as Round 1 apply to any newly written or modified code in this round
 
@@ -291,6 +303,8 @@ large-model runs (gpt-oss:120b on a 50-finding aggregate routinely sits in the
 90-300 s range).
 
 **Preserve Recurring Issue Check sections (mandatory)**: Same rule as Step 1-5 — each expert's `## Recurring Issue Check` block must survive deduplication and appear verbatim in the merged file. Return any expert output missing this section for revision before saving.
+
+Each Recurring Issue Check status takes one of three forms: `OK — [file:line or command run]`, `Finding [ID]`, or `Not verified — [reason]`. A bare `OK`, or `No findings` without the enumeration and citations required by the Claim-evidence obligation, is returned to the expert for revision, the same as a missing section.
 
 Save to `./docs/archive/review/[plan-name]-code-review.md` (overwrite).
 
@@ -355,6 +369,9 @@ For every contract that declared `Verification environment constraints` entries 
 - `blocked-deferred` — the documented environment limit prevents verification this round; MUST link to the Phase 1 `Verification environment constraints` entry that predicted the limit AND to the Anti-Deferral cost-justification entry in the deviation log
 
 A `blocked-deferred` path with no link to a Phase 1 constraint entry is a process failure: either Phase 1 failed to predict the constraint (return to Phase 1 to record it before merging), or the reviewer is hiding an un-justified skip (treat as a Major Testing finding). When the contract did not declare any constraint entries in Phase 1, this section is `N/A — no environment constraints declared in Phase 1`.
+
+## Not Verified
+[Claims the experts could not verify, each with its reason — or "None"]
 
 ## Resolution Status
 [Updated after fixes]
