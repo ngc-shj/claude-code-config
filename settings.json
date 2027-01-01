@@ -67,7 +67,9 @@
       "Bash(git ls-tree *)",
       "Bash(git stash list*)",
       "Bash(git remote -v*)",
-      "Bash(git fetch*)",
+      "Bash(git fetch)",
+      "Bash(git fetch origin)",
+      "Bash(git fetch --prune)",
       "Bash(git pull*)",
       "Bash(git add *)",
       "Bash(git commit *)",
@@ -82,7 +84,6 @@
       "Bash(gh repo view*)",
       "Bash(ls *)",
       "Bash(grep *)",
-      "Bash(find *)",
       "Bash(head *)",
       "Bash(tail *)",
       "Bash(cat *)",
@@ -207,7 +208,8 @@
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/block-sensitive-files.sh",
-            "timeout": 5
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       },
@@ -221,42 +223,51 @@
           },
           {
             "type": "command",
-            "command": "bash ~/.claude/hooks/block-sensitive-files.sh"
+            "command": "bash ~/.claude/hooks/block-sensitive-files.sh",
+            "timeout": 30,
+            "onFailure": "block"
           },
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/block-destructive-docker.sh",
-            "timeout": 5
+            "timeout": 30,
+            "onFailure": "block"
           },
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/block-self-matching-wait.sh",
-            "timeout": 5
+            "timeout": 30,
+            "onFailure": "block"
           },
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/block-vcs-history-rewrite.sh",
-            "timeout": 5
+            "timeout": 30,
+            "onFailure": "block"
           },
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/block-audit-observability-destruction.sh",
-            "timeout": 5
+            "timeout": 30,
+            "onFailure": "block"
           },
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/block-recovery-path-destruction.sh",
-            "timeout": 5
+            "timeout": 30,
+            "onFailure": "block"
           },
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/block-secret-key-destruction.sh",
-            "timeout": 5
+            "timeout": 30,
+            "onFailure": "block"
           },
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/block-authz-state-destruction.sh",
-            "timeout": 5
+            "timeout": 30,
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -266,7 +277,8 @@
           {
             "type": "command",
             "command": "bash ~/.claude/hooks/check-pre-pr.sh",
-            "timeout": 1800
+            "timeout": 1800,
+            "onFailure": "block"
           }
         ]
       }

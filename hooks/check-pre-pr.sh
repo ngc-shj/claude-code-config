@@ -100,6 +100,9 @@
 # the worst-case full run on a slow machine; a hung script (interactive
 # prompt slipped past </dev/null, network stall) will still wait the full
 # budget. If your project's pre-pr.sh is short, this is overhead-free.
+# The registration also carries `onFailure: "block"`: without it Claude Code
+# lets the tool call proceed when a hook times out, so a gate that ran past
+# the budget waved the push through unvalidated.
 #
 # Secrets warning: combined stdout+stderr of pre-pr.sh is captured into
 # the block reason that appears in the Claude Code conversation
