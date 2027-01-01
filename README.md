@@ -70,14 +70,14 @@ claude-code-config/
 
 ```text
 ┌──────────────────────────────────────────────────┐
-│  Claude Opus 5 (Main Orchestrator)               │
+│  Claude Opus 5.6 (Main Orchestrator)             │
 │  Complex design, planning, final decisions       │
 └──┬────────────────┬─────────────────┬────────────┘
    │                │                 │
    ▼                ▼                 ▼
 ┌────────┐  ┌─────────────┐  ┌──────────────────┐
 │Sonnet  │  │llm:think    │  │llm:nothink       │
-│5       │  │(local)      │  │(local)           │
+│5.6     │  │(local)      │  │(local)           │
 │        │  │             │  │                  │
 │Explore │  │Code review  │  │Commit msg check  │
 │Implement│ │pre-screening│  │Quick validation  │
@@ -89,9 +89,9 @@ claude-code-config/
 
 | Model | Role | Use case |
 | --- | --- | --- |
-| Claude Opus 5 | Main orchestrator | Architecture, planning, final decisions |
-| Claude Sonnet 5 | Sub-agent | Exploration, implementation, testing |
-| Claude Fable 5 | Hardest problems | Demanding reasoning, long-horizon agentic work (above Opus pricing) |
+| Claude Opus 5.6 | Main orchestrator | Architecture, planning, final decisions |
+| Claude Sonnet 5.6 | Sub-agent | Exploration, implementation, testing |
+| Claude Fable 5.2 | Hardest problems | Demanding reasoning, long-horizon agentic work (above Opus pricing) |
 | llm:think | Local pre-screening | Code review, security analysis (before Claude) |
 | llm:nothink | Local quick checks | Commit messages, lint, format, classification |
 
