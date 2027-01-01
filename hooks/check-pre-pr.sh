@@ -562,11 +562,13 @@ run_direct() {
 # whatever the command pushed, so a push from another worktree, or of another
 # branch, was gated on a tree it never shipped.
 #
-# The project directory and the tree the command starts in are ALWAYS gated.
-# No reading of the command text knows what the shell will do with it —
-# control flow, aliases, CDPATH, zsh's two-argument cd, an environment that
-# relocates git — so whatever the replay below finds is only ever ADDED, and
-# no command is gated on fewer trees than the project-directory-only gate.
+# The tree the command starts in is ALWAYS gated, and so is the project
+# directory unless _pushes_only_elsewhere can show the command does not push it.
+# No reading of the command text knows in general what the shell will do with
+# it — control flow, aliases, CDPATH, zsh's two-argument cd, an environment
+# that relocates git — so whatever the replay below finds is only ever ADDED.
+# The one exception takes the opposite approach: it accepts a few plain shapes
+# whose every word it knows, and anything else keeps the project directory.
 #
 # resolve_push_target reads the command with a quote-aware tokenizer (never
 # evaluated) and replays its cds, pushds and git -Cs in order, collecting every
@@ -1116,7 +1118,8 @@ _push_sources() {
 }
 
 # resolve_push_target <command> <repo_root> <start_cwd>
-# Sets PUSH_TREES (directories to gate: the project directory, the start
+# Sets PUSH_TREES (directories to gate: the project directory unless
+# _pushes_only_elsewhere rules it out, the start
 # tree's, then every tree a followed segment runs in or sends a source from),
 # PROJECT_PUSHED (1: a followed segment runs in or sends from the project
 # directory) and PUSH_BLOCK (non-empty: refuse with this reason).
@@ -1192,7 +1195,7 @@ resolve_push_target() {
   _end_elem
   _end_pipeline
 
-  local r head src tip label other
+  local r head src tip label other unclear=0
   local -a args
   for ((r = 0; r < ${#REC_VERB[@]}; r++)); do
     case "${REC_DIR[r]}" in
@@ -1203,7 +1206,7 @@ resolve_push_target() {
         return 0 ;;
     esac
     # Another repository, or not a repository: not ours to judge.
-    top=$(_same_repo_toplevel "${REC_DIR[r]}" "$root_p") || continue
+    top=$(_same_repo_toplevel "${REC_DIR[r]}" "$root_p") || { unclear=1; continue; }
     _add_tree "$top$prefix"
     [ "$top$prefix" = "$root_p" ] && PROJECT_PUSHED=1
     head=$(git -C "$top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || head=""
@@ -1218,8 +1221,10 @@ resolve_push_target() {
         "Push the checked-out branch alone, or export SKIP_PRE_PR_GATE=1 to bypass for one session.")
       return 0
     fi
+    # A push that names no source sends what the configuration says.
+    [ "${REC_VERB[r]}" = pr ] || [ "${#SRCS[@]}" -gt 0 ] || unclear=1
     for src in "${SRCS[@]+"${SRCS[@]}"}"; do
-      case "$src" in ""|HEAD|@) continue ;; esac
+      case "$src" in "") unclear=1; continue ;; HEAD|@) continue ;; esac
       case "$src" in
         *'*'*|*'?'*|*'['*)
           PUSH_BLOCK=$(printf '%s\n%s' "check-pre-pr: this push sends the pattern '$src', which can name branches scripts/pre-pr.sh never ran on — push blocked." \
@@ -1227,10 +1232,10 @@ resolve_push_target() {
           return 0 ;;
       esac
       if [ "${REC_VERB[r]}" = pr ]; then
-        tip=$(git -C "$top" rev-parse -q --verify "refs/heads/${src#refs/heads/}^{commit}" 2>/dev/null) || continue
+        tip=$(git -C "$top" rev-parse -q --verify "refs/heads/${src#refs/heads/}^{commit}" 2>/dev/null) || { unclear=1; continue; }
       else
         # Whatever git would send for it: a branch, tag, sha or rev expression.
-        tip=$(git -C "$top" rev-parse -q --verify "${src}^{commit}" 2>/dev/null) || continue
+        tip=$(git -C "$top" rev-parse -q --verify "${src}^{commit}" 2>/dev/null) || { unclear=1; continue; }
       fi
       [ "$tip" = "$head" ] && continue
       if other=$(_worktree_at_commit "$top" "$tip"); then
@@ -1251,7 +1256,114 @@ resolve_push_target() {
       return 0
     done
   done
+  if [ "$unclear" -eq 0 ] && [ "$PROJECT_PUSHED" -eq 0 ] && _pushes_only_elsewhere "$command"; then
+    # The project directory was added first, above.
+    PUSH_TREES=("${PUSH_TREES[@]:1}")
+  fi
   return 0
+}
+
+# _pushes_only_elsewhere <command>: every command in it is one of a few plain
+# shapes, and every push or PR-create among them was recorded by the replay, so
+# the trees it found are all the trees pushed. Uses TOK and REC_VERB.
+#   - `cd /literal/path` as the very first command, not in a pipeline or the
+#     background: nothing can have skipped it, and the replay saw the directory
+#   - git [-C /literal/path] push <plain options> | status | log | rev-parse,
+#     gh pr create | view, and a few commands that only print or exit;
+#     `timeout <n>` and `rtk` may precede one
+# Without that leading cd, each push needs its own absolute -C.
+# Anything the shell would expand, a subshell, a heredoc, an assignment or an
+# unknown word makes it fail. A shell function or alias that replaces git, gh or
+# cd is not visible here.
+_pushes_only_elsewhere() {
+  local t i=0 n=${#TOK[@]} pushes=0 has_cd=0 first=1
+  local -a e=()
+  case "$1" in *'$'*|*'`'*|*'<<'*) return 1 ;; esac
+  [ -z "${GIT_DIR:-}${GIT_WORK_TREE:-}" ] || return 1
+  [ "${#REC_VERB[@]}" -gt 0 ] || return 1
+  while [ "$i" -le "$n" ]; do
+    t="$_T_SEQ"
+    [ "$i" -ge "$n" ] || t="${TOK[i]}"
+    i=$((i + 1))
+    case "$t" in
+      "$_T_OPEN"|"$_T_CLOSE"|"$_T_BG") return 1 ;;
+      "$_T_AND"|"$_T_SEQ"|"$_T_PIPE") ;;
+      *) e+=("$t"); continue ;;
+    esac
+    [ "${#e[@]}" -gt 0 ] || continue
+    if [ "$first" -eq 1 ] && [ "${e[0]}" = cd ]; then
+      if [ "$t" = "$_T_PIPE" ] || [ "${#e[@]}" -ne 2 ]; then return 1; fi
+      if ! _plain_path "${e[1]}" || [ ! -x "${e[1]}" ]; then return 1; fi
+      has_cd=1
+    else
+      _plain_command "$has_cd" "${e[@]}" || return 1
+    fi
+    first=0
+    e=()
+  done
+  [ "$pushes" -eq "${#REC_VERB[@]}" ]
+}
+
+# _plain_path <word>: an absolute path the shell passes on unchanged.
+_plain_path() {
+  case "$1" in
+    *'*'*|*'?'*|*'['*|*'{'*|*'~'*) return 1 ;;
+    /*) return 0 ;;
+  esac
+  return 1
+}
+
+# _plain_command <1: the directory is known> <words...>: one command
+# _pushes_only_elsewhere knows; counts a push or PR-create in its `pushes`.
+_plain_command() {
+  local known="$1" w
+  shift
+  while :; do
+    case "${1:-}" in
+      rtk) shift ;;
+      timeout)
+        case "${2:-}" in ''|*[!0-9]*) return 1 ;; esac
+        shift 2 ;;
+      *) break ;;
+    esac
+  done
+  case "${1:-}" in
+    echo|printf|true|exit|cat|head|tail|grep|wc) return 0 ;;
+    git|gh) ;;
+    *) return 1 ;;
+  esac
+  for w in "$@"; do
+    case "$w" in *'*'*|*'?'*|*'['*|*'{'*|*'~'*) return 1 ;; esac
+  done
+  if [ "$1" = gh ]; then
+    case "${2:-} ${3:-}" in
+      "pr view") return 0 ;;
+      "pr create") pushes=$((pushes + 1)) ;;
+      *) return 1 ;;
+    esac
+    [ "$known" -eq 1 ]
+    return
+  fi
+  shift
+  if [ "${1:-}" = -C ]; then
+    _plain_path "${2:-}" || return 1
+    known=1
+    shift 2
+  fi
+  case "${1:-}" in
+    status|log|rev-parse) return 0 ;;
+    push) shift ;;
+    *) return 1 ;;
+  esac
+  pushes=$((pushes + 1))
+  for w in "$@"; do
+    case "$w" in
+      -u|--set-upstream|-q|--quiet|-v|--verbose|--progress|--no-progress|--porcelain|-n|--dry-run) ;;
+      --force-with-lease|--force-with-lease=*|--force-if-includes) ;;
+      -*) return 1 ;;
+    esac
+  done
+  [ "$known" -eq 1 ]
 }
 
 # _worktree_at_commit <dir> <sha> -> stdout: the physical toplevel of a live
@@ -1393,8 +1505,8 @@ for TREE in "${PUSH_TREES[@]}"; do
 done
 [ "${#GATE_TREES[@]}" -gt 0 ] || exit 0
 
-# The project directory is gated as a safety net whatever the command pushes
-# (see resolve_push_target). Run it last, so a failure in a tree the command
+# Unless the command plainly pushes other trees only, the project directory is
+# gated as a safety net (see resolve_push_target). Run it last, so a failure in a tree the command
 # does push is reported first, and name it as the safety net when it fails.
 PROJECT_TREE=$(cd "$REPO_ROOT" 2>/dev/null && pwd -P || printf '%s' "$REPO_ROOT")
 if [ "${#GATE_TREES[@]}" -gt 1 ] && [ "${GATE_TREES[0]}" = "$PROJECT_TREE" ]; then
@@ -1452,7 +1564,7 @@ for TREE in "${GATE_TREES[@]}"; do
   WHERE=""
   if [ "${#GATE_TREES[@]}" -gt 1 ]; then
     if [ "$TREE" = "$PROJECT_TREE" ] && [ "$PROJECT_PUSHED" -eq 0 ]; then
-      WHERE=" (in the project directory $TREE: the other tree(s) passed, but the project directory is always gated too, since the hook cannot prove from the command text that it is not what gets pushed)"
+      WHERE=" (in the project directory $TREE: the other tree(s) passed, but the project directory is gated too, since the hook cannot prove from the command text that it is not what gets pushed)"
     else
       WHERE=" (in $TREE)"
     fi
