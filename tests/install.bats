@@ -466,3 +466,25 @@ EOF
   run jq -e '.permissions.ask | index("Bash(git branch -D *)") != null' "$REPO_DIR/settings.json"
   [ "$status" -eq 0 ]
 }
+
+@test "settings: every blocking hook fails closed when it times out or crashes" {
+  # Claude Code lets a tool call proceed when its PreToolUse hook times out,
+  # unless the registration says onFailure: block.
+  local hook open
+  for hook in "$REPO_DIR"/hooks/block-*.sh "$REPO_DIR/hooks/check-pre-pr.sh"; do
+    hook="$(basename "$hook")"
+    run jq -e --arg h "/$hook" '[.hooks.PreToolUse[].hooks[] | select(.command | endswith($h))] | length > 0' "$REPO_DIR/settings.json"
+    [ "$status" -eq 0 ] || { echo "$hook is not registered"; return 1; }
+    open=$(jq --arg h "/$hook" '[.hooks.PreToolUse[].hooks[] | select(.command | endswith($h)) | select(.onFailure != "block")] | length' "$REPO_DIR/settings.json")
+    [ "$open" -eq 0 ] || { echo "$hook fails open"; return 1; }
+  done
+}
+
+@test "settings: read-only-looking commands that can execute code have no wildcard allow" {
+  # find has -exec/-delete; git fetch has --upload-pack and ext:: URLs.
+  run jq -r '.permissions.allow[] | select(test("^Bash\\((find|git fetch)[ *:].*\\*"))' "$REPO_DIR/settings.json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run jq -r '.permissions.allow[] | select(test("^Bash\\((find|git fetch)\\*"))' "$REPO_DIR/settings.json"
+  [ -z "$output" ]
+}

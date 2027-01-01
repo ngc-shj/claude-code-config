@@ -23,6 +23,8 @@ Commit and push only when asked. Prefer a new commit over amending one that alre
 
 Read a file before editing it, and prefer editing an existing file over creating one. Never commit secrets — `.env` files, credentials, API keys.
 
+Confirm before an action that is hard to undo or that other people will see: deleting data or branches, rewriting pushed history, deploying, publishing a package or release, or posting a comment, issue, or message. A request that names the action and its target is already the confirmation; approval of one does not carry over to the next. Edits in the working tree need none.
+
 ## Proposing options
 
 When presenting more than one way forward, lead with the recommendation and the

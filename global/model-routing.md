@@ -4,26 +4,26 @@ Reference detail for choosing where a task runs. Read this when deciding
 whether to delegate to a sub-agent or a local LLM; the one-line summary in
 `CLAUDE.md` is enough for routine work.
 
-## Claude Opus 5 (`claude-opus-5`) — main orchestrator
+## Claude Opus 5.6 (`claude-opus-5-6`) — main orchestrator
 
 - Complex architectural decisions and system design
 - Plan creation and final approval
 - Orchestrating sub-agents and synthesizing results
 - Resolving ambiguous or conflicting findings
 
-## Claude Sonnet 5 (`claude-sonnet-5`) — sub-agent
+## Claude Sonnet 5.6 (`claude-sonnet-5-6`) — sub-agent
 
 - Code exploration and codebase navigation
 - Implementation of well-defined tasks
 - Writing tests based on existing patterns
 - Code review as a sub-agent
 
-## Claude Fable 5 (`claude-fable-5`) — hardest problems only
+## Claude Fable 5.2 (`claude-fable-5-2`) — hardest problems only
 
 Anthropic's most capable widely released model, for the most demanding reasoning
 and long-horizon agentic work. Priced above Opus tier, so reach for it
-deliberately rather than as the default upgrade — Opus 5 is the standard choice.
-Claude Haiku 4.5 (`claude-haiku-4-5`) remains the fast, cheap tier.
+deliberately rather than as the default upgrade — Opus 5.6 is the standard choice.
+Claude Haiku 5.5 (`claude-haiku-5-5`) remains the fast, cheap tier.
 
 ## Local LLM (OpenAI-compatible backend or Ollama)
 
