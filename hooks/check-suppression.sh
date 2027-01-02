@@ -75,7 +75,7 @@ SUPPRESS_RE='(eslint-disable(-next-line)?|@ts-(ignore|expect-error|nocheck)|# *t
 
 # Justification heuristics — at least one must be present on the same
 # line for the suppression to be considered acceptable.
-JUST_RE='(https?://|github\.com|gitlab\.com|jira|#[0-9]+|fixed in|until v|because|due to|false positive|\bFP\b|upstream|intentional|workaround|TODO\([A-Za-z]+\)|see )'
+JUST_RE='(https?://|github\.com|gitlab\.com|jira|#[0-9]+|fixed in|until v|because|due to|false positive|(^|[^A-Za-z0-9_])FP([^A-Za-z0-9_]|$)|upstream|intentional|workaround|TODO\([A-Za-z]+\)|see )'
 
 SOURCE_EXT_RE='\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|rb|java|kt|kts|scala|cs|fs|vb|swift|m|mm|c|h|hpp|hxx|cpp|cc|cxx|php|pl|pm|ex|exs|erl|hrl|elm|clj|cljs|cljc|edn|lua|sh|bash|zsh|fish|graphql|gql)$'
 EXCLUDE_PATH_RE='^(.+/)?(migrations?/|migrate/|versions/|vendor/|node_modules/)|.+\.generated\.|.+_generated\.|.+\.gen\.'

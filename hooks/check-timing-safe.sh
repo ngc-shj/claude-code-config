@@ -150,12 +150,13 @@ while IFS=$'\t' read -r file lineno content; do
   [ -z "$cred" ] && continue
   # Now confirm the credential identifier appears on either side of
   # an equality operator, and the other operand is NOT a nullish /
-  # numeric / empty-string literal.
-  cred_op_re="\\b${cred}\\b[[:space:]]*(===|!==|==|!=)[[:space:]]*([^=!&|;,) ]+)"
-  op_cred_re="([^=!&|<>] |^)([^=!&|;,( ]+)[[:space:]]*(===|!==|==|!=)[[:space:]]*\\b${cred}\\b"
+  # numeric / empty-string literal. The word boundaries are spelled out:
+  # bash on macOS has no \b in [[ =~ ]], and the hook could never fire there.
+  cred_op_re="(^|[^A-Za-z0-9_])${cred}[[:space:]]*(===|!==|==|!=)[[:space:]]*([^=!&|;,) ]+)"
+  op_cred_re="([^=!&|<>] |[(]|^)([^=!&|;,( ]+)[[:space:]]*(===|!==|==|!=)[[:space:]]*${cred}([^A-Za-z0-9_]|$)"
   other=""
   if [[ "$content" =~ $cred_op_re ]]; then
-    other="${BASH_REMATCH[2]}"
+    other="${BASH_REMATCH[3]}"
   elif [[ "$content" =~ $op_cred_re ]]; then
     other="${BASH_REMATCH[2]}"
   fi
