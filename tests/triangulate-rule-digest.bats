@@ -246,3 +246,26 @@ SCRIPT="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)/hooks/generate-triang
   [ "$status" -eq 2 ]
   [[ "$output" == *"md-rule-rows.awk"* ]]
 }
+
+@test "every extraction command in the skill works from another repository" {
+  # Reviews run with the cwd in the repository under review, where a
+  # repo-relative skills/ path does not exist: the command fails and the
+  # section it routes to is never read. Run each one against an
+  # installed-layout HOME from an unrelated cwd.
+  root="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+  work="$BATS_TEST_TMPDIR/foreign"
+  mkdir -p "$work/home/.claude/skills" "$work/cwd"
+  cp -R "$root/skills/triangulate" "$work/home/.claude/skills/triangulate"
+
+  commands="$(grep -rhoE "(awk|rg -n) '[^']+' [^ \`]*common-rules\.md" "$root/skills/triangulate" --include='*.md' | sort -u)"
+  # Both Floors, the Whole-View Check, and the row lookup.
+  [ "$(printf '%s\n' "$commands" | wc -l)" -ge 4 ]
+
+  while IFS= read -r command; do
+    # rg is optional on the host; grep -nE accepts the same anchored pattern.
+    runnable="${command/#rg -n/grep -nE}"
+    run env HOME="$work/home" bash -c 'cd "$1" && eval "$2"' _ "$work/cwd" "$runnable"
+    [ "$status" -eq 0 ] || { echo "failed outside the repo: $command"; return 1; }
+    [ -n "$output" ] || { echo "extracted nothing: $command"; return 1; }
+  done <<< "$commands"
+}
