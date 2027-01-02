@@ -25,7 +25,8 @@ trap 'rm -f "$TMP"' EXIT
   echo 'Read this routing index first. Match the diff against pattern names, then extract only the triggered rows from `common-rules.md` with:'
   echo
   echo '```bash'
-  echo "rg -n '^\\| (R1|R3|RS2|RT4) \\|' skills/triangulate/common-rules.md"
+  # Installed path: reviews run with the cwd in the repository under review.
+  echo "rg -n '^\\| (R1|R3|RS2|RT4) \\|' ~/.claude/skills/triangulate/common-rules.md"
   echo '```'
   echo "If \`rg\` is unavailable, use the environment's Grep/search tool with the same anchored pattern."
   echo
@@ -40,13 +41,13 @@ trap 'rm -f "$TMP"' EXIT
   echo 'Every finding you write must also satisfy the **Finding Floor** — three clauses every finding inherits. Extract that section once per review:'
   echo
   echo '```bash'
-  echo "awk '/^### Finding Floor/,/^### Remedy Floor/' skills/triangulate/common-rules.md"
+  echo "awk '/^### Finding Floor/,/^### Remedy Floor/' ~/.claude/skills/triangulate/common-rules.md"
   echo '```'
   echo
   echo 'Every `Fix:` you write must also satisfy the **Remedy Floor** — five clauses every rule'"'"'s remedy inherits. Extract that section once per review:'
   echo
   echo '```bash'
-  echo "awk '/^### Remedy Floor/,/^### Anti-Deferral/' skills/triangulate/common-rules.md"
+  echo "awk '/^### Remedy Floor/,/^### Anti-Deferral/' ~/.claude/skills/triangulate/common-rules.md"
   echo '```'
   echo
   echo "Also extract a rule's Extended obligations section when the selected row points to it. Do not read the full rules file unless targeted extraction is inconclusive."
