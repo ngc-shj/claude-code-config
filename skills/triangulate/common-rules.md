@@ -7,7 +7,21 @@ Report at the start of each review loop:
 === [Phase name] Review Loop [round n/10] ===
 Previous findings: Critical [x] / Major [y] / Minor [z]
 Resolved: [n] / New: [n] / Continuing: [n]
+Whole view (round 2+): [objective in one line] — [what still blocks it, or "nothing"] — [shared causes found, or "none"]
 ```
+
+### Whole-View Check
+
+Round 2+ reviewers see a diff and the previous findings, so each round can be correct and the loop still lose the objective: one fact gets reported as a new example every round, and each example gets its own patch. Only the orchestrator holds every round at once. From Round 2 on, before fixing anything, reread the Objective (with no plan, the user's request) and the findings of ALL rounds, and answer in writing:
+
+1. **What does the objective still need?** Name what is unfinished, and which open findings block it.
+2. **Which findings share one cause?** Group across rounds and across experts by the fact that makes them true, not by file or rule. When a cause has produced findings in two rounds, stop patching instances: fix the cause, or state it once as a principle and keep the instances as its evidence. Adding a condition for the latest example is what produces the next round's example.
+3. **What are the findings about?** When most of them target text or code that earlier rounds' fixes added, prefer removing or simplifying that addition over extending it.
+4. **Is the chosen design still worth its cost?** Add up the safeguards and accepted risks it has accumulated and compare it with the simplest alternative, including not doing that part. No expert reports this total, because each sees one piece of it. "Nobody objected to the design" is not an answer.
+
+If 2 or 4 comes down to a design choice rather than a defect, put that one decision to the user now, with a recommendation, instead of at the end of the loop.
+
+The check changes how findings are fixed, never whether: every Critical/Major still needs a resolution, and a grouped finding is resolved only when the shared fix covers it. Where the cause is a control missing from a class of code sites, R42 still requires deriving the full member-set.
 
 ### Ensure docs/archive/review Directory
 
