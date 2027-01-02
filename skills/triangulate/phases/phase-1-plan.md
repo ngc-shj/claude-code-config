@@ -182,6 +182,12 @@ Out of scope: [Out-of-scope items for this expert]
 Project context:
 [Same as Round 1, including adversary and corpus]
 
+Objective:
+[The plan's Objective, or the user's request when there is no plan]
+
+Shared causes already identified:
+[From the Whole-View Check: each cause, its finding IDs, and the fix or principle that covers them — or "None"]
+
 Changes since last round:
 [Diff or description of changes]
 
@@ -192,6 +198,7 @@ Requirements:
 - Verify that previous fixes are correct and complete
 - Check if fixes introduced regression or new issues in surrounding context
 - Report any previously overlooked issues within your scope
+- Another example of a listed shared cause is not a new finding: cite the cause and its IDs. Report it as a finding only when the covering fix or principle is wrong, or does not cover it
 - Flag out-of-scope issues with potential impact as: [Adjacent] Severity: Problem — this may overlap with [other expert]'s scope
 - Classify each finding by severity using YOUR expert-specific criteria
 - **Proportionality obligation**: rate a finding by the inputs this code actually receives. When the project context declares `Adversary: none`, a finding whose only trigger is input crafted to slip past the check (quoting, nesting, or encoding no real input uses) is Minor at most, and it MUST end with `instance: <corpus file:line>` or `instance: none` from a grep of the declared corpus. A heuristic that misses contrived input is working as designed; recommending a fuller parser or emulator for it is over-engineering.
@@ -313,6 +320,8 @@ Round 2+: optionally draft the "Changes from Previous Round" paragraph via Ollam
 The orchestrator reviews the 1-3 sentence output and places it under the `## Changes from Previous Round` heading.
 
 ### Step 1-6: Validity Assessment and Plan Update
+
+**Whole-View Check (mandatory from Round 2)**: before editing the plan, run the check and act on its answers — extract it with `awk '/^### Whole-View Check/,/^### Ensure docs/' ~/.claude/skills/triangulate/common-rules.md`. Record the answers in the review file under `## Changes from Previous Round`.
 
 **Quality gate check (mandatory)**: Before assessing findings, check the `## Quality Warnings` section of the merged output. For each flagged finding (`[VAGUE]`, `[NO-EVIDENCE]`, `[UNTESTED-CLAIM]`), return it to the originating expert with the specific flag and request revision. Do not proceed with those findings until the expert provides a revised version with the required evidence or specificity.
 

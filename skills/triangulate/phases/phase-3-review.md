@@ -231,6 +231,12 @@ Out of scope: [Out-of-scope items for this expert]
 Project context:
 [Same as Round 1, including adversary and corpus]
 
+Objective:
+[The plan's Objective, or the user's request when there is no plan]
+
+Shared causes already identified:
+[From the Whole-View Check: each cause, its finding IDs, and the fix or principle that covers them — or "None"]
+
 Changes since last round (diff):
 [git diff of fixes]
 
@@ -244,6 +250,7 @@ Requirements:
 - Verify that previous fixes are correct and complete
 - Check if fixes introduced regression or new issues in surrounding context
 - Report any previously overlooked issues within your scope
+- Another example of a listed shared cause is not a new finding: cite the cause and its IDs. Report it as a finding only when the covering fix or principle is wrong, or does not cover it
 - Flag out-of-scope issues with potential impact as: [Adjacent] Severity: Problem — this may overlap with [other expert]'s scope
 - Classify each finding by severity using YOUR expert-specific criteria
 - For each finding, specify file name, line number, severity, problem, and recommended fix. Every recommended fix for a Critical/Major finding must satisfy the Remedy Floor (Common Rules) — extract that section once per review with `awk '/^### Remedy Floor/,/^### Anti-Deferral/' skills/triangulate/common-rules.md`; anchored row extraction never surfaces it
@@ -389,6 +396,8 @@ Round 2+: optionally draft the "Changes from Previous Round" paragraph via Ollam
 The orchestrator reviews the 1-3 sentence output and places it under the `## Changes from Previous Round` heading.
 
 ### Step 3-5: Fix the Code
+
+**Whole-View Check (mandatory from Round 2)**: before fixing findings, run the check and act on its answers — extract it with `awk '/^### Whole-View Check/,/^### Ensure docs/' ~/.claude/skills/triangulate/common-rules.md`. Record the answers in the review file under `## Changes from Previous Round`.
 
 **Quality gate check (mandatory)**: Before fixing findings, check the `## Quality Warnings` section. For each flagged finding (`[VAGUE]`, `[NO-EVIDENCE]`, `[UNTESTED-CLAIM]`), return it to the originating expert with the specific flag and request revision. Do not fix findings that lack evidence or specificity — send them back first.
 
