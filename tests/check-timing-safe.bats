@@ -23,18 +23,7 @@ run_on() {
   run bash -c "cd '$WORK' && bash '$HOOK' HEAD~1"
 }
 
-# The hook builds \b regexes for bash's [[ =~ ]]; macOS libc does not support
-# \b there, so the hook cannot fire on that platform, and its silence proves
-# nothing either. The pattern has to come from a variable, as in the hook: bash
-# reads a bare \b as the letter b, which matches nowhere and would skip these
-# tests on Linux too.
-needs_word_boundary() {
-  local re='\btoken\b'
-  [[ "a token" =~ $re ]] || skip "bash regex lacks \\b on this platform"
-}
-
 @test "fires Critical on a token compared with ===" {
-  needs_word_boundary
   run_on app.ts 'if (token === expected) { ok(); }'
   [ "$status" -eq 0 ]
   [[ "$output" == *"[Critical] app.ts:1"* ]]
@@ -42,39 +31,43 @@ needs_word_boundary() {
 }
 
 @test "fires Critical on a credential on the right side after an opening paren" {
-  needs_word_boundary
   run_on app.ts 'if (expected === token) { ok(); }'
   [ "$status" -eq 0 ]
   [[ "$output" == *"[Critical] app.ts:1"* ]]
 }
 
+@test "silent when the operand only ends with the credential's name" {
+  run_on app.ts 'if (token && hashInfo_token === expected) { ok(); }'
+  [[ "$output" == *"(no candidates found)"* ]]
+}
+
+@test "silent when the operand only starts with the credential's name" {
+  run_on app.ts 'if (expected === tokenizer && token) { ok(); }'
+  [[ "$output" == *"(no candidates found)"* ]]
+}
+
 @test "silent when a constant-time helper is on the line" {
-  needs_word_boundary
   run_on app.ts 'if (timingSafeEqual(token, expected) === true && token === expected) { ok(); }'
   [[ "$output" == *"(no candidates found)"* ]]
   [[ "$output" != *"[Critical]"* ]]
 }
 
 @test "silent when the other side is a nullish literal" {
-  needs_word_boundary
   run_on app.ts 'if (token === null) { fail(); }'
   [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a length check of a credential" {
-  needs_word_boundary
   run_on app.ts 'if (expected.length === token) { ok(); }'
   [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a comment line" {
-  needs_word_boundary
   run_on app.ts '// token === expected is wrong'
   [[ "$output" == *"(no candidates found)"* ]]
 }
 
 @test "silent on a non-credential identifier" {
-  needs_word_boundary
   run_on app.ts 'if (count === limit) { ok(); }'
   [[ "$output" == *"(no candidates found)"* ]]
 }

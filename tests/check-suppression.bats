@@ -39,7 +39,16 @@ run_on() {
 @test "silent when the suppression carries a reason" {
   run_on app.ts '// eslint-disable-next-line no-console -- because the CLI prints to stdout'
   [[ "$output" == *"(no candidates found)"* ]]
-  [[ "$output" != *"[Major]"* ]]
+}
+
+@test "silent when the suppression says FP" {
+  run_on app.ts '// eslint-disable-next-line no-console FP'
+  [[ "$output" == *"(no candidates found)"* ]]
+}
+
+@test "fires Major when FP is only part of a longer word" {
+  run_on app.ts '// eslint-disable-next-line no-FPS'
+  [[ "$output" == *"[Major] app.ts:1"* ]]
 }
 
 @test "silent when the suppression links an issue" {
